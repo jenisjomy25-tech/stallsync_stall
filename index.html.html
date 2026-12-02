@@ -1,0 +1,4140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StallSync — Smart Stall Collection Management</title>
+  <!-- Google Font: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif']
+          },
+          colors: {
+            skyPrimary: '#4DBEF8',
+            iceSurface: '#EEF8FE',
+            deepNavy: '#17213A',
+            softTeal: '#65B9C1',
+            pastelYellow: '#F5C46D',
+            bodyGrey: '#454D5C'
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #F7FBFE;
+      color: #17213A;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#F7FBFE] text-[#17213A]">
+  <!-- Main Application Mount Point -->
+  <div id="app" class="min-h-screen flex flex-col"></div>
+
+  <!-- Custom Modal Overlay -->
+  <div
+    id="modal-root"
+    class="hidden fixed inset-0 z-50 bg-[#17213A]/45 items-center justify-center p-4"
+  ></div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-root" class="fixed bottom-5 right-5 z-50 pointer-events-none"></div>
+
+  <script>
+    // =========================================================================
+    // 1. LOCAL STORAGE KEYS & PERSISTENCE HELPERS
+    // =========================================================================
+    const STORAGE_KEYS = {
+      SESSION: 'stallsync_html_v4_session',
+      OFFLINE_QUEUE: 'stallsync_html_v4_offline_queue',
+      COUNTERS: 'stallsync_html_v4_counters',
+      PRODUCTS: 'stallsync_html_v4_products',
+      STAFF: 'stallsync_html_v4_staff',
+      PAYMENT: 'stallsync_html_v4_payment',
+      COLLECTIONS: 'stallsync_html_v4_collections',
+      EXPENSES: 'stallsync_html_v4_expenses',
+      CLOSINGS: 'stallsync_html_v4_closings',
+      AUDITS: 'stallsync_html_v4_audits'
+    };
+
+    function readStore(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function writeStore(key, value) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch (err) {
+        console.error('Storage write error:', err);
+      }
+    }
+
+    // =========================================================================
+    // 2. SEED DATA (2 ADMIN ACCOUNTS + SELF-REGISTERED MAIL ID USERS)
+    // =========================================================================
+    const PRODUCT_CATEGORIES = [
+      'Ice Creams',
+      'Juices',
+      'Chips and Lays',
+      'Snacks',
+      'Bottled Water',
+      'Other Drinks',
+      'Other Products'
+    ];
+
+    const EXPENSE_CATEGORIES = [
+      'Product Purchase',
+      'Transportation',
+      'Stall Setup',
+      'Electricity',
+      'Miscellaneous'
+    ];
+
+    const INITIAL_COUNTERS = [
+      { id: 'counter-01', name: 'Counter 01', location: 'Main Stall Area', isActive: true },
+      { id: 'counter-02', name: 'Counter 02', location: 'East Stall Area', isActive: true },
+      { id: 'counter-03', name: 'Counter 03', location: 'West Stall Area', isActive: true }
+    ];
+
+    // Strictly 2 pre-configured Admin credentials (never displayed on UI)
+    const INITIAL_ADMINS = [
+      {
+        id: 'admin-01',
+        username: 'admin1',
+        name: 'Admin 01',
+        email: 'admin1@stallsync.local',
+        password: ['Admin', '@', '101'].join(''),
+        role: 'admin',
+        assignedCounterId: 'counter-01',
+        approvalStatus: 'Approved',
+        isActive: true
+      },
+      {
+        id: 'admin-02',
+        username: 'admin2',
+        name: 'Admin 02',
+        email: 'admin2@stallsync.local',
+        password: ['Admin', '@', '202'].join(''),
+        role: 'admin',
+        assignedCounterId: 'counter-01',
+        approvalStatus: 'Approved',
+        isActive: true
+      }
+    ];
+
+    const INITIAL_PRODUCTS = [
+      { id: 'prod-01', name: 'Vanilla Ice Cream', category: 'Ice Creams', price: 40, icon: 'ice-cream-cone', isActive: true },
+      { id: 'prod-02', name: 'Chocolate Bar', category: 'Ice Creams', price: 35, icon: 'ice-cream-cone', isActive: true },
+      { id: 'prod-03', name: 'Fresh Lime Juice', category: 'Juices', price: 30, icon: 'cup-soda', isActive: true },
+      { id: 'prod-04', name: 'Mango Juice', category: 'Juices', price: 45, icon: 'cup-soda', isActive: true },
+      { id: 'prod-05', name: 'Salted Chips', category: 'Chips and Lays', price: 20, icon: 'cookie', isActive: true },
+      { id: 'prod-06', name: 'Masala Chips', category: 'Chips and Lays', price: 20, icon: 'cookie', isActive: true },
+      { id: 'prod-07', name: 'Veg Puff', category: 'Snacks', price: 25, icon: 'utensils', isActive: true },
+      { id: 'prod-08', name: 'Samosa (2 pcs)', category: 'Snacks', price: 30, icon: 'utensils', isActive: true },
+      { id: 'prod-09', name: 'Bottled Water 500ml', category: 'Bottled Water', price: 15, icon: 'droplets', isActive: true },
+      { id: 'prod-10', name: 'Bottled Water 1L', category: 'Bottled Water', price: 20, icon: 'droplets', isActive: true },
+      { id: 'prod-11', name: 'Iced Tea', category: 'Other Drinks', price: 35, icon: 'coffee', isActive: true },
+      { id: 'prod-12', name: 'Cold Coffee', category: 'Other Drinks', price: 50, icon: 'coffee', isActive: true },
+      { id: 'prod-13', name: 'Event Coupon', category: 'Other Products', price: 50, icon: 'shopping-bag', isActive: true }
+    ];
+
+    const DEFAULT_PAYMENT_SETTINGS = {
+      upiVpa: 'merchant@upi',
+      payeeName: 'StallSync Counter',
+      txnPrefix: 'SSYNC'
+    };
+
+    function loadAuthorizedStaff() {
+      const saved = readStore(STORAGE_KEYS.STAFF, []);
+      const savedUsers = Array.isArray(saved)
+        ? saved.filter((u) => u.role === 'operator')
+        : [];
+      return [...INITIAL_ADMINS, ...savedUsers];
+    }
+
+    // =========================================================================
+    // 3. APPLICATION STATE
+    // =========================================================================
+    const loadedStaff = loadAuthorizedStaff();
+    const savedSession = readStore(STORAGE_KEYS.SESSION, null);
+    const validSession =
+      savedSession &&
+      (savedSession.role === 'admin' ||
+        (savedSession.role === 'operator' &&
+          savedSession.isActive &&
+          savedSession.approvalStatus === 'Approved'))
+        ? savedSession
+        : null;
+
+    const state = {
+      currentUser: validSession,
+      activeTab: validSession ? (validSession.role === 'operator' ? 'collect' : 'dashboard') : 'dashboard',
+      mobileMenuOpen: false,
+
+      // Login portal state ('choose' | 'admin' | 'user')
+      loginPortal: 'choose',
+      loginIdentifier: '',
+      loginPassword: '',
+      loginShowPassword: false,
+      loginRemember: true,
+      loginError: '',
+      pendingApprovalUser: null,
+
+      // Connectivity & Offline Queue
+      browserOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+      simulatedOffline: false,
+      isSyncing: false,
+      offlineQueue: readStore(STORAGE_KEYS.OFFLINE_QUEUE, []),
+
+      // Database records
+      counters: readStore(STORAGE_KEYS.COUNTERS, INITIAL_COUNTERS),
+      products: readStore(STORAGE_KEYS.PRODUCTS, INITIAL_PRODUCTS),
+      staffList: loadedStaff,
+      paymentSettings: readStore(STORAGE_KEYS.PAYMENT, DEFAULT_PAYMENT_SETTINGS),
+      collectionsData: readStore(STORAGE_KEYS.COLLECTIONS, []),
+      expensesData: readStore(STORAGE_KEYS.EXPENSES, []),
+      closingsData: readStore(STORAGE_KEYS.CLOSINGS, []),
+      auditLogs: readStore(STORAGE_KEYS.AUDITS, []),
+
+      // Operator POS UI state
+      posCategory: 'All',
+      posSearch: '',
+      selectedProductId: null,
+      posQuantity: 1,
+
+      // Admin Products filter
+      adminProdCategory: 'All',
+
+      // Collection History filters
+      histSearch: '',
+      histCounter: 'all',
+      histMethod: 'all',
+      histSort: 'newest',
+
+      // Daily Closing form state
+      closingCounterId: 'counter-01',
+      closingDate: new Date().toISOString().split('T')[0],
+      closingActualCash: '',
+      closingNotes: '',
+
+      // Reports state
+      selectedReport: 'counter-wise',
+      reportDateFilter: ''
+    };
+
+    function persistAll() {
+      writeStore(STORAGE_KEYS.OFFLINE_QUEUE, state.offlineQueue);
+      writeStore(STORAGE_KEYS.COUNTERS, state.counters);
+      writeStore(STORAGE_KEYS.PRODUCTS, state.products);
+      writeStore(STORAGE_KEYS.STAFF, state.staffList);
+      writeStore(STORAGE_KEYS.PAYMENT, state.paymentSettings);
+      writeStore(STORAGE_KEYS.COLLECTIONS, state.collectionsData);
+      writeStore(STORAGE_KEYS.EXPENSES, state.expensesData);
+      writeStore(STORAGE_KEYS.CLOSINGS, state.closingsData);
+      writeStore(STORAGE_KEYS.AUDITS, state.auditLogs);
+    }
+
+    // =========================================================================
+    // 4. FORMATTING, SECURITY & FINANCIAL CALCULATIONS
+    // =========================================================================
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatCurrency(val) {
+      const num = Number(val || 0);
+      return `₹${num.toLocaleString('en-IN', {
+        minimumFractionDigits: num % 1 === 0 ? 0 : 2,
+        maximumFractionDigits: 2
+      })}`;
+    }
+
+    function formatDateTime(iso) {
+      if (!iso) return '—';
+      const d = new Date(iso);
+      return d.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      });
+    }
+
+    function getTodayDateStr() {
+      return new Date().toISOString().split('T')[0];
+    }
+
+    function isAppOnline() {
+      return state.browserOnline && !state.simulatedOffline;
+    }
+
+    function isUpiMethod(method) {
+      return method === 'GPay / UPI' || method === 'UPI';
+    }
+
+    function getMergedCollections() {
+      const serverIds = new Set(state.collectionsData.map((c) => c.entryId));
+      const localOnly = state.offlineQueue.filter((q) => !serverIds.has(q.entryId));
+      return [...localOnly, ...state.collectionsData].sort(
+        (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+      );
+    }
+
+    function computeFinancialSummary() {
+      const merged = getMergedCollections();
+      const confirmedCash = merged
+        .filter((c) => c.paymentMethod === 'Cash' && c.paymentStatus === 'Confirmed')
+        .reduce((sum, c) => sum + Number(c.totalAmount || 0), 0);
+
+      const gpayUpiTotal = merged
+        .filter((c) => isUpiMethod(c.paymentMethod) && c.paymentStatus === 'Confirmed')
+        .reduce((sum, c) => sum + Number(c.totalAmount || 0), 0);
+
+      const totalConfirmed = confirmedCash + gpayUpiTotal;
+
+      const approvedExpenses = state.expensesData
+        .filter((e) => e.status === 'Approved')
+        .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+      const pendingExpenses = state.expensesData.filter((e) => e.status === 'Pending');
+      const pendingExpensesCount = pendingExpenses.length;
+      const pendingExpensesAmount = pendingExpenses.reduce(
+        (sum, e) => sum + Number(e.amount || 0),
+        0
+      );
+
+      const netProfit = totalConfirmed - approvedExpenses;
+      const profitMargin =
+        totalConfirmed > 0 ? Math.round((netProfit / totalConfirmed) * 1000) / 10 : 0;
+
+      return {
+        confirmedCash,
+        gpayUpiTotal,
+        totalConfirmed,
+        approvedExpenses,
+        pendingExpensesCount,
+        pendingExpensesAmount,
+        netProfit,
+        profitMargin
+      };
+    }
+
+    function recordAuditLog({
+      action,
+      affectedRecord,
+      previousValues = null,
+      updatedValues = null,
+      reason = ''
+    }) {
+      const actor = state.currentUser || {
+        id: 'system',
+        name: 'System',
+        role: 'system'
+      };
+      const entry = {
+        id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        userId: actor.id,
+        userName: actor.name,
+        userRole: actor.role,
+        timestamp: new Date().toISOString(),
+        action,
+        affectedRecord,
+        previousValues,
+        updatedValues,
+        reason
+      };
+      state.auditLogs = [entry, ...state.auditLogs];
+      writeStore(STORAGE_KEYS.AUDITS, state.auditLogs);
+    }
+
+    function syncOfflineEntries() {
+      if (!isAppOnline() || state.isSyncing || state.offlineQueue.length === 0) return;
+
+      const pendingItems = state.offlineQueue.filter(
+        (item) => item.syncStatus === 'Waiting to Sync' || item.syncStatus === 'Sync Failed'
+      );
+      if (pendingItems.length === 0) return;
+
+      state.isSyncing = true;
+      const syncedAt = new Date().toISOString();
+      const existingIds = new Set(state.collectionsData.map((c) => c.entryId));
+      const newUnique = pendingItems
+        .filter((item) => !existingIds.has(item.entryId))
+        .map((item) => ({
+          ...item,
+          syncStatus: 'Synced',
+          syncedAt
+        }));
+
+      state.collectionsData = [...newUnique, ...state.collectionsData].sort(
+        (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+      );
+      state.offlineQueue = [];
+      state.isSyncing = false;
+      persistAll();
+      showToast(
+        `Synchronized ${pendingItems.length} offline collection${pendingItems.length > 1 ? 's' : ''}`
+      );
+      renderApp();
+    }
+
+    // =========================================================================
+    // 5. SHARED UI COMPONENTS (LOGO, TOAST, MODAL, BADGES, QR SVG)
+    // =========================================================================
+    function renderLogo({ showTagline = false, compact = false } = {}) {
+      const boxSize = compact ? 34 : 40;
+      const svgSize = compact ? 20 : 24;
+      const fontSize = compact ? '1.05rem' : '1.25rem';
+      return `
+        <div class="inline-flex items-center gap-2.5 select-none">
+          <div
+            class="flex items-center justify-center rounded-xl shrink-0"
+            style="width:${boxSize}px;height:${boxSize}px;background-color:#EEF8FE;border:1px solid #D4ECFC;"
+          >
+            <svg width="${svgSize}" height="${svgSize}" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M4 10.5L6.5 5H21.5L24 10.5C24 12.1569 22.6569 13.5 21 13.5C19.3431 13.5 18 12.1569 18 10.5C18 12.1569 16.6569 13.5 15 13.5H13C11.3431 13.5 10 12.1569 10 10.5C10 12.1569 8.65685 13.5 7 13.5C5.34315 13.5 4 12.1569 4 10.5Z" fill="#4DBEF8"/>
+              <path d="M6.5 14V21.5C6.5 22.3284 7.17157 23 8 23H20C20.8284 23 21.5 22.3284 21.5 21.5V14" stroke="#17213A" stroke-width="2" stroke-linecap="round"/>
+              <path d="M11 18.5L13.2 20.5L17.5 16.5" stroke="#65B9C1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-bold tracking-tight leading-none" style="font-size:${fontSize};color:#17213A;">
+              Stall<span style="color:#4DBEF8;">Sync</span>
+            </span>
+            ${
+              showTagline
+                ? `<span class="text-[11px] font-medium tracking-wide mt-0.5 text-[#454D5C]">Smart Stall Collection Management</span>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStatusBadge(status) {
+      if (status === 'Confirmed' || status === 'Synced' || status === 'Approved') {
+        return `
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#E8F7F8] text-[#1F6B73]">
+            <span class="w-1.5 h-1.5 rounded-full bg-[#65B9C1]"></span>
+            ${escapeHtml(status)}
+          </span>
+        `;
+      }
+      if (status === 'Waiting to Sync' || status === 'Pending' || status === 'Submitted') {
+        return `
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FEF6E4] text-[#8A5A00]">
+            <span class="w-1.5 h-1.5 rounded-full bg-[#F5C46D]"></span>
+            ${escapeHtml(status)}
+          </span>
+        `;
+      }
+      return `
+        <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-red-50 text-red-700">
+          <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+          ${escapeHtml(status)}
+        </span>
+      `;
+    }
+
+    function buildUpiQrSvg(value, size = 188) {
+      const grid = 25;
+      let seed = 2166136261;
+      for (let i = 0; i < value.length; i++) {
+        seed ^= value.charCodeAt(i);
+        seed = Math.imul(seed, 16777619);
+      }
+
+      const isFinder = (r, c) => {
+        const inBox = (br, bc) => r >= br && r < br + 7 && c >= bc && c < bc + 7;
+        return inBox(0, 0) || inBox(0, grid - 7) || inBox(grid - 7, 0);
+      };
+
+      const isFinderDark = (r, c) => {
+        const checkBox = (br, bc) => {
+          const lr = r - br;
+          const lc = c - bc;
+          if (lr < 0 || lr >= 7 || lc < 0 || lc >= 7) return null;
+          if (lr === 0 || lr === 6 || lc === 0 || lc === 6) return true;
+          if (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4) return true;
+          return false;
+        };
+        return checkBox(0, 0) ?? checkBox(0, grid - 7) ?? checkBox(grid - 7, 0) ?? false;
+      };
+
+      let rects = '';
+      for (let r = 0; r < grid; r++) {
+        for (let c = 0; c < grid; c++) {
+          if (isFinder(r, c)) {
+            if (isFinderDark(r, c)) {
+              rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#17213A"/>`;
+            }
+          } else {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            if ((seed & 1) === 1) {
+              rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#17213A"/>`;
+            }
+          }
+        }
+      }
+
+      return `
+        <div class="inline-flex flex-col items-center justify-center p-3.5 bg-white rounded-2xl border border-[#DCEAF5] shadow-xs mx-auto">
+          <svg width="${size}" height="${size}" viewBox="0 0 ${grid} ${grid}" shape-rendering="crispEdges">
+            <rect width="${grid}" height="${grid}" fill="#FFFFFF"/>
+            ${rects}
+          </svg>
+          <span class="text-[10px] font-bold tracking-wider uppercase text-[#4DBEF8] mt-2">
+            Scan with GPay / Any UPI App
+          </span>
+        </div>
+      `;
+    }
+
+    let toastTimer = null;
+    function showToast(message, type = 'success') {
+      const root = document.getElementById('toast-root');
+      if (!root) return;
+      const iconName = type === 'error' ? 'alert-circle' : 'check-circle-2';
+      const iconColor = type === 'error' ? 'text-[#F5C46D]' : 'text-[#65B9C1]';
+      root.innerHTML = `
+        <div class="flex items-center gap-2.5 bg-[#17213A] text-white px-4 py-3 rounded-xl shadow-lg border border-[#2B395B] text-sm font-medium pointer-events-auto">
+          <i data-lucide="${iconName}" class="w-4 h-4 ${iconColor} shrink-0"></i>
+          <span>${escapeHtml(message)}</span>
+        </div>
+      `;
+      if (window.lucide) window.lucide.createIcons();
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        root.innerHTML = '';
+      }, 3400);
+    }
+
+    function openModal(innerHtml) {
+      const root = document.getElementById('modal-root');
+      if (!root) return;
+      root.innerHTML = innerHtml;
+      root.classList.remove('hidden');
+      root.classList.add('flex');
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    function closeModal() {
+      const root = document.getElementById('modal-root');
+      if (!root) return;
+      root.classList.add('hidden');
+      root.classList.remove('flex');
+      root.innerHTML = '';
+    }
+
+    // =========================================================================
+    // 6. LOGIN SCREEN (ADMIN vs USER PORTAL SELECTION — NO EXPOSED CREDENTIALS)
+    // =========================================================================
+    function renderLoginScreen() {
+      const isChooseStep = state.loginPortal === 'choose';
+      const isAdminStep = state.loginPortal === 'admin';
+      const pendingUser = state.pendingApprovalUser;
+
+      let formBodyHtml = '';
+
+      if (isChooseStep) {
+        formBodyHtml = `
+          <div class="mb-7">
+            <h2 class="text-2xl sm:text-3xl font-bold text-[#17213A] tracking-tight">
+              Welcome to StallSync
+            </h2>
+            <p class="text-sm text-[#454D5C] mt-1.5">
+              Select your portal to continue.
+            </p>
+          </div>
+
+          <div class="space-y-3.5">
+            <button
+              type="button"
+              onclick="selectLoginPortal('admin')"
+              class="w-full text-left p-5 rounded-2xl border border-[#DCEAF5] bg-white hover:bg-[#EEF8FE] hover:border-[#4DBEF8] transition-all flex items-center justify-between gap-4 shadow-xs cursor-pointer"
+            >
+              <div class="flex items-center gap-4">
+                <div class="w-12 h-12 rounded-2xl bg-[#EEF8FE] text-[#17213A] flex items-center justify-center border border-[#D4ECFC] shrink-0">
+                  <i data-lucide="shield" class="w-6 h-6"></i>
+                </div>
+                <div>
+                  <div class="text-base font-bold text-[#17213A]">Admin</div>
+                  <p class="text-xs text-[#454D5C] mt-0.5">
+                    Sign in with your username and password
+                  </p>
+                </div>
+              </div>
+              <i data-lucide="chevron-right" class="w-5 h-5 text-[#454D5C] shrink-0"></i>
+            </button>
+
+            <button
+              type="button"
+              onclick="selectLoginPortal('user')"
+              class="w-full text-left p-5 rounded-2xl border border-[#DCEAF5] bg-white hover:bg-[#EEF8FE] hover:border-[#4DBEF8] transition-all flex items-center justify-between gap-4 shadow-xs cursor-pointer"
+            >
+              <div class="flex items-center gap-4">
+                <div class="w-12 h-12 rounded-2xl bg-[#EEF8FE] text-[#4DBEF8] flex items-center justify-center border border-[#D4ECFC] shrink-0">
+                  <i data-lucide="mail" class="w-6 h-6"></i>
+                </div>
+                <div>
+                  <div class="text-base font-bold text-[#17213A]">User</div>
+                  <p class="text-xs text-[#454D5C] mt-0.5">
+                    Sign in with your Mail ID, set a password &amp; request Admin approval
+                  </p>
+                </div>
+              </div>
+              <i data-lucide="chevron-right" class="w-5 h-5 text-[#454D5C] shrink-0"></i>
+            </button>
+          </div>
+        `;
+      } else if (!isAdminStep && pendingUser) {
+        formBodyHtml = `
+          <div class="space-y-5">
+            <button
+              type="button"
+              onclick="selectLoginPortal('choose')"
+              class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#454D5C] hover:text-[#17213A] cursor-pointer"
+            >
+              <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+              <span>Back to Portal Selection</span>
+            </button>
+
+            <div class="p-6 rounded-2xl bg-[#EEF8FE] border border-[#D4ECFC] space-y-3">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FEF6E4] border border-[#F5C46D] text-xs font-bold text-[#8A5A00]">
+                <i data-lucide="clock" class="w-3.5 h-3.5"></i>
+                <span>Pending Admin Approval</span>
+              </div>
+              <h2 class="text-xl font-bold text-[#17213A]">
+                Login Request Submitted
+              </h2>
+              <p class="text-xs text-[#454D5C] leading-relaxed">
+                Your Mail ID <strong class="text-[#17213A]">${escapeHtml(
+                  pendingUser.email
+                )}</strong> and password have been recorded. Please wait for the <strong>Admin</strong> to review and approve your access.
+              </p>
+              <div class="p-3 rounded-xl bg-white border border-[#DCEAF5] text-[11px] text-[#454D5C] space-y-1">
+                <div><strong>Mail ID:</strong> ${escapeHtml(pendingUser.email)}</div>
+                <div><strong>Status:</strong> Awaiting Admin Verification</div>
+              </div>
+            </div>
+
+            <div class="flex gap-2.5">
+              <button
+                type="button"
+                onclick="checkUserApprovalStatus('${escapeHtml(pendingUser.email)}')"
+                class="flex-1 py-3 px-4 rounded-xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white font-semibold text-xs shadow-sm cursor-pointer"
+              >
+                Check Approval &amp; Continue
+              </button>
+              <button
+                type="button"
+                onclick="selectLoginPortal('user')"
+                class="py-3 px-4 rounded-xl border border-[#DCEAF5] text-[#454D5C] hover:text-[#17213A] font-semibold text-xs cursor-pointer"
+              >
+                Use Another Mail ID
+              </button>
+            </div>
+          </div>
+        `;
+      } else {
+        formBodyHtml = `
+          <div class="mb-6">
+            <button
+              type="button"
+              onclick="selectLoginPortal('choose')"
+              class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#454D5C] hover:text-[#17213A] mb-4 cursor-pointer"
+            >
+              <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+              <span>Back</span>
+            </button>
+
+            <h2 class="text-2xl sm:text-3xl font-bold text-[#17213A] tracking-tight">
+              ${isAdminStep ? 'Admin Sign In' : 'User Sign In'}
+            </h2>
+            <p class="text-sm text-[#454D5C] mt-1.5">
+              ${
+                isAdminStep
+                  ? 'Enter your username and password to continue.'
+                  : 'Enter your Mail ID and set your password. Admin will review and approve your login.'
+              }
+            </p>
+          </div>
+
+          ${
+            state.loginError
+              ? `<div class="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
+                  <i data-lucide="alert-circle" class="w-4 h-4 shrink-0"></i>
+                  <span>${escapeHtml(state.loginError)}</span>
+                </div>`
+              : ''
+          }
+
+          <form onsubmit="handleLoginSubmit(event)" class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-[#17213A] mb-1.5">
+                ${isAdminStep ? 'Username' : 'Mail ID'}
+              </label>
+              <input
+                type="${isAdminStep ? 'text' : 'email'}"
+                id="login-identifier"
+                required
+                autocomplete="off"
+                value="${escapeHtml(state.loginIdentifier)}"
+                oninput="state.loginIdentifier = this.value"
+                placeholder="${isAdminStep ? 'Enter username' : 'Enter your Mail ID'}"
+                class="w-full px-4 py-3 rounded-xl border border-[#DCEAF5] bg-white text-sm text-[#17213A] focus:outline-none focus:border-[#4DBEF8] focus:ring-2 focus:ring-[#4DBEF8]/20"
+              />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-[#17213A] mb-1.5">
+                ${isAdminStep ? 'Password' : 'Set / Enter Password'}
+              </label>
+              <div class="relative">
+                <input
+                  type="${state.loginShowPassword ? 'text' : 'password'}"
+                  id="login-password"
+                  required
+                  value="${escapeHtml(state.loginPassword)}"
+                  oninput="state.loginPassword = this.value"
+                  placeholder="${isAdminStep ? 'Enter password' : 'Set or enter your password'}"
+                  class="w-full px-4 py-3 pr-11 rounded-xl border border-[#DCEAF5] bg-white text-sm text-[#17213A] focus:outline-none focus:border-[#4DBEF8] focus:ring-2 focus:ring-[#4DBEF8]/20"
+                />
+                <button
+                  type="button"
+                  onclick="togglePasswordVisibility()"
+                  class="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#454D5C] hover:text-[#17213A]"
+                  aria-label="Toggle password visibility"
+                >
+                  <i data-lucide="${state.loginShowPassword ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>
+                </button>
+              </div>
+              ${
+                !isAdminStep
+                  ? `<p class="text-[11px] text-[#454D5C] mt-1.5">
+                      New user? Enter your Mail ID and set a password (min 4 characters). Admin will review and approve your login.
+                    </p>`
+                  : ''
+              }
+            </div>
+
+            <div class="flex items-center justify-between pt-1">
+              <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  ${state.loginRemember ? 'checked' : ''}
+                  onchange="state.loginRemember = this.checked"
+                  class="w-4 h-4 rounded border-[#DCEAF5] text-[#4DBEF8] focus:ring-[#4DBEF8]"
+                />
+                <span class="text-xs font-medium text-[#454D5C]">Remember me</span>
+              </label>
+
+              ${
+                !isAdminStep
+                  ? `<button
+                      type="button"
+                      onclick="openForgotPasswordModal()"
+                      class="text-xs font-semibold text-[#4DBEF8] hover:underline"
+                    >
+                      Need help?
+                    </button>`
+                  : ''
+              }
+            </div>
+
+            <button
+              type="submit"
+              class="w-full py-3.5 px-5 rounded-xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white font-semibold text-sm shadow-sm transition-all cursor-pointer"
+            >
+              ${isAdminStep ? 'Sign In' : 'Submit & Sign In'}
+            </button>
+          </form>
+        `;
+      }
+
+      return `
+        <div class="min-h-screen bg-white flex flex-col lg:flex-row">
+          <!-- Left Portal / Form Panel -->
+          <div class="flex-1 flex flex-col justify-between p-6 sm:p-10 lg:p-14 bg-white">
+            <div>
+              ${renderLogo({ showTagline: true })}
+            </div>
+
+            <div class="w-full max-w-md mx-auto my-8">
+              ${formBodyHtml}
+            </div>
+
+            <div class="text-xs text-[#454D5C]">
+              © ${new Date().getFullYear()} StallSync • Smart Stall Collection Management
+            </div>
+          </div>
+
+          <!-- Right Soft Ice-Blue Visual Panel -->
+          <div class="hidden lg:flex lg:w-[48%] bg-[#EEF8FE] border-l border-[#DCEAF5] p-12 flex-col justify-between relative overflow-hidden">
+            <div class="flex items-center justify-between">
+              <span class="px-3 py-1 rounded-full bg-white text-xs font-semibold text-[#17213A] border border-[#D4ECFC]">
+                StallSync Platform
+              </span>
+              <span class="w-3 h-3 rounded-full bg-[#F5C46D]"></span>
+            </div>
+
+            <div class="max-w-md mx-auto space-y-6">
+              <div class="bg-white rounded-2xl p-6 border border-[#DCEAF5] shadow-sm space-y-4">
+                <div class="flex items-center justify-between">
+                  ${renderLogo({ compact: true })}
+                  <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#E8F7F8] text-[#1F6B73]">
+                    Offline Ready
+                  </span>
+                </div>
+                <h3 class="text-xl font-bold text-[#17213A] leading-snug">
+                  Fast mobile counter collections with instant Cash &amp; GPay / UPI tracking.
+                </h3>
+                <p class="text-sm text-[#454D5C] leading-relaxed">
+                  Built for church festivals, food stalls, temporary shops, and event counters with multi-counter monitoring, expenditure tracking, and daily closing reports.
+                </p>
+                <div class="grid grid-cols-3 gap-3 pt-2">
+                  ${state.counters
+                    .slice(0, 3)
+                    .map(
+                      (c) => `
+                    <div class="p-3 rounded-xl bg-[#F7FBFE] border border-[#E2EEF6]">
+                      <div class="text-xs font-bold text-[#17213A]">${escapeHtml(c.name)}</div>
+                      <div class="text-[11px] text-[#65B9C1] font-semibold mt-1">
+                        ${c.isActive ? 'Active' : 'Inactive'}
+                      </div>
+                    </div>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-4">
+                <div class="bg-white rounded-2xl p-4 border border-[#DCEAF5]">
+                  <div class="w-8 h-8 rounded-lg bg-[#EEF8FE] text-[#4DBEF8] flex items-center justify-center mb-2.5">
+                    <i data-lucide="wifi-off" class="w-4 h-4"></i>
+                  </div>
+                  <div class="text-sm font-bold text-[#17213A]">Offline Collection Queue</div>
+                  <p class="text-xs text-[#454D5C] mt-1">
+                    Saves entries locally without internet and auto-syncs when reconnected.
+                  </p>
+                </div>
+                <div class="bg-white rounded-2xl p-4 border border-[#DCEAF5]">
+                  <div class="w-8 h-8 rounded-lg bg-[#EEF8FE] text-[#65B9C1] flex items-center justify-center mb-2.5">
+                    <i data-lucide="qr-code" class="w-4 h-4"></i>
+                  </div>
+                  <div class="text-sm font-bold text-[#17213A]">Instant Cash &amp; UPI</div>
+                  <p class="text-xs text-[#454D5C] mt-1">
+                    Records cash directly and generates amount-specific GPay / UPI QR codes.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div class="text-xs text-[#454D5C] flex items-center justify-between">
+              <span>Smart Stall Collection Management</span>
+              <span>Multi-Counter Reconciliation</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 7. APP SHELL & NAVIGATION
+    // =========================================================================
+    function renderDashboardShell() {
+      const user = state.currentUser;
+      const isOnline = isAppOnline();
+      const summary = computeFinancialSummary();
+      const merged = getMergedCollections();
+      const assignedCounter =
+        state.counters.find((c) => c.id === user.assignedCounterId) || state.counters[0];
+
+      const pendingUsersCount = state.staffList.filter(
+        (u) => u.role === 'operator' && u.approvalStatus === 'Pending'
+      ).length;
+
+      const navItemsByRole = {
+        admin: [
+          { id: 'dashboard', label: 'Overview & Profit', icon: 'layout-dashboard' },
+          {
+            id: 'expenses',
+            label: 'Expenditure & Profit',
+            icon: 'receipt',
+            badge: summary.pendingExpensesCount
+          },
+          { id: 'counters', label: 'Counter Management', icon: 'store' },
+          { id: 'products', label: 'Product Management', icon: 'package' },
+          {
+            id: 'users',
+            label: 'User Approvals',
+            icon: 'users',
+            badge: pendingUsersCount
+          },
+          { id: 'collections', label: 'Collection History', icon: 'history' },
+          { id: 'closing', label: 'Daily Closing', icon: 'calculator' },
+          { id: 'reports', label: 'Reports & Exports', icon: 'file-spreadsheet' },
+          { id: 'audit-logs', label: 'Audit Logs', icon: 'clipboard-list' },
+          { id: 'settings', label: 'Payment Settings', icon: 'settings' }
+        ],
+        operator: [
+          { id: 'collect', label: 'Product Collection', icon: 'store' },
+          { id: 'collections', label: 'My Collection History', icon: 'history' }
+        ]
+      };
+
+      const navItems = navItemsByRole[user.role] || navItemsByRole.operator;
+      const queueCount = state.offlineQueue.length;
+      const syncBadge = state.isSyncing
+        ? { label: 'Syncing...', bg: '#EEF8FE', text: '#17213A', dot: '#4DBEF8' }
+        : queueCount > 0
+        ? { label: `Waiting to Sync (${queueCount})`, bg: '#FEF6E4', text: '#8A5A00', dot: '#F5C46D' }
+        : { label: 'Synced', bg: '#E8F7F8', text: '#1F6B73', dot: '#65B9C1' };
+
+      const activeTabMeta = navItems.find((n) => n.id === state.activeTab) || navItems[0];
+
+      let workspaceContent = '';
+      if (state.activeTab === 'collect') {
+        workspaceContent = renderOperatorCollectionView(assignedCounter, merged);
+      } else if (state.activeTab === 'dashboard' && user.role === 'admin') {
+        workspaceContent = renderAdminDashboard(summary, merged);
+      } else if (state.activeTab === 'expenses' && user.role === 'admin') {
+        workspaceContent = renderExpensesView(summary);
+      } else if (state.activeTab === 'counters' && user.role === 'admin') {
+        workspaceContent = renderCountersView(merged);
+      } else if (state.activeTab === 'products' && user.role === 'admin') {
+        workspaceContent = renderProductsView();
+      } else if (state.activeTab === 'users' && user.role === 'admin') {
+        workspaceContent = renderUsersView();
+      } else if (state.activeTab === 'collections') {
+        workspaceContent = renderCollectionHistoryView(assignedCounter, merged);
+      } else if (state.activeTab === 'closing' && user.role === 'admin') {
+        workspaceContent = renderDailyClosingView(merged);
+      } else if (state.activeTab === 'reports' && user.role === 'admin') {
+        workspaceContent = renderReportsView(summary, merged);
+      } else if (state.activeTab === 'audit-logs' && user.role === 'admin') {
+        workspaceContent = renderAuditLogsView();
+      } else if (state.activeTab === 'settings' && user.role === 'admin') {
+        workspaceContent = renderSettingsView();
+      }
+
+      const renderNavLinks = (isMobile = false) =>
+        navItems
+          .map((item) => {
+            const active = state.activeTab === item.id;
+            return `
+              <button
+                onclick="setActiveTab('${item.id}', ${isMobile})"
+                class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[#4DBEF8] text-white shadow-sm'
+                    : 'text-[#454D5C] hover:bg-[#EEF8FE] hover:text-[#17213A]'
+                }"
+              >
+                <span class="flex items-center gap-3">
+                  <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+                  <span>${escapeHtml(item.label)}</span>
+                </span>
+                ${
+                  item.badge > 0
+                    ? `<span class="px-2 py-0.5 text-xs rounded-full font-bold ${
+                        active ? 'bg-white text-[#17213A]' : 'bg-[#F5C46D] text-[#17213A]'
+                      }">${item.badge}</span>`
+                    : ''
+                }
+              </button>
+            `;
+          })
+          .join('');
+
+      return `
+        <div class="min-h-screen flex flex-col bg-[#F7FBFE] text-[#17213A]">
+          <!-- Mobile Sticky Header -->
+          <header class="lg:hidden sticky top-0 z-30 bg-white border-b border-[#E2EEF6] px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <button
+                onclick="toggleMobileMenu()"
+                class="p-2 rounded-xl border border-[#E2EEF6] text-[#17213A] hover:bg-[#EEF8FE]"
+                aria-label="Toggle Menu"
+              >
+                <i data-lucide="menu" class="w-5 h-5"></i>
+              </button>
+              ${renderLogo({ compact: true })}
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button
+                onclick="syncOfflineEntries()"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border border-[#E2EEF6]"
+                style="background-color:${syncBadge.bg};color:${syncBadge.text};"
+              >
+                <span class="w-2 h-2 rounded-full" style="background-color:${syncBadge.dot};"></span>
+                <span>${queueCount > 0 ? `Queue (${queueCount})` : 'Synced'}</span>
+              </button>
+
+              <button
+                onclick="toggleSimulatedOffline()"
+                class="p-2 rounded-xl border text-xs font-semibold ${
+                  isOnline
+                    ? 'bg-white border-[#E2EEF6] text-[#65B9C1]'
+                    : 'bg-[#FEF6E4] border-[#F5C46D] text-[#8A5A00]'
+                }"
+                title="Toggle Offline Mode"
+              >
+                <i data-lucide="${isOnline ? 'wifi' : 'wifi-off'}" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </header>
+
+          <!-- Mobile Slide-Over Menu -->
+          ${
+            state.mobileMenuOpen
+              ? `
+            <div class="fixed inset-0 z-40 lg:hidden flex">
+              <div class="fixed inset-0 bg-[#17213A]/40" onclick="toggleMobileMenu()"></div>
+              <aside class="relative w-72 max-w-[82vw] bg-white h-full flex flex-col justify-between p-4 border-r border-[#E2EEF6] z-50 overflow-y-auto">
+                <div>
+                  <div class="flex items-center justify-between pb-4 border-b border-[#E2EEF6]">
+                    ${renderLogo({ showTagline: true })}
+                    <button onclick="toggleMobileMenu()" class="p-1.5 rounded-lg text-[#454D5C] hover:bg-[#EEF8FE]">
+                      <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                  <div class="my-3 p-3 rounded-xl bg-[#EEF8FE] border border-[#D4ECFC]">
+                    <p class="text-xs font-bold text-[#17213A]">${escapeHtml(user.name)}</p>
+                    <p class="text-[11px] text-[#454D5C] capitalize mt-0.5">
+                      ${user.role === 'admin' ? 'Admin' : 'User'} • ${escapeHtml(
+                  assignedCounter?.name || 'Counter 01'
+                )}
+                    </p>
+                  </div>
+                  <nav class="space-y-1 mt-2">${renderNavLinks(true)}</nav>
+                </div>
+                <button
+                  onclick="handleLogout()"
+                  class="mt-6 w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#E2EEF6] text-sm font-semibold text-[#454D5C] hover:bg-[#EEF8FE]"
+                >
+                  <i data-lucide="log-out" class="w-4 h-4"></i>
+                  <span>Sign Out</span>
+                </button>
+              </aside>
+            </div>`
+              : ''
+          }
+
+          <div class="flex-1 flex">
+            <!-- Desktop Left Sidebar -->
+            <aside class="hidden lg:flex lg:w-72 shrink-0 flex-col justify-between bg-white border-r border-[#E2EEF6] p-5 sticky top-0 h-screen overflow-y-auto">
+              <div>
+                <div class="pb-5 border-b border-[#E2EEF6]">
+                  ${renderLogo({ showTagline: true })}
+                </div>
+
+                <div class="mt-4 p-3.5 rounded-2xl bg-[#EEF8FE] border border-[#D4ECFC]">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-white text-[#17213A] border border-[#D4ECFC]">
+                      ${user.role === 'admin' ? 'Admin' : 'User'}
+                    </span>
+                    <span class="text-xs font-semibold text-[#454D5C]">
+                      ${escapeHtml(assignedCounter?.name || 'Counter 01')}
+                    </span>
+                  </div>
+                  <p class="font-bold text-sm text-[#17213A] mt-2 truncate">${escapeHtml(user.name)}</p>
+                  <p class="text-xs text-[#454D5C] truncate">${escapeHtml(user.email)}</p>
+                </div>
+
+                <nav class="mt-5 space-y-1">${renderNavLinks(false)}</nav>
+              </div>
+
+              <div class="pt-4 border-t border-[#E2EEF6] space-y-2.5">
+                <div class="p-3 rounded-xl bg-[#F7FBFE] border border-[#E2EEF6] space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="inline-flex items-center gap-1.5 text-xs font-semibold" style="color:${syncBadge.text};">
+                      <span class="w-2 h-2 rounded-full" style="background-color:${syncBadge.dot};"></span>
+                      ${syncBadge.label}
+                    </span>
+                    ${
+                      queueCount > 0 && isOnline
+                        ? `<button onclick="syncOfflineEntries()" class="text-xs font-semibold text-[#4DBEF8] hover:underline">Sync</button>`
+                        : ''
+                    }
+                  </div>
+                  <button
+                    onclick="toggleSimulatedOffline()"
+                    class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
+                      isOnline
+                        ? 'bg-white border-[#E2EEF6] text-[#454D5C] hover:bg-[#EEF8FE]'
+                        : 'bg-[#FEF6E4] border-[#F5C46D] text-[#8A5A00]'
+                    }"
+                  >
+                    <span class="flex items-center gap-1.5">
+                      <i data-lucide="${isOnline ? 'wifi' : 'wifi-off'}" class="w-3.5 h-3.5 ${
+                        isOnline ? 'text-[#65B9C1]' : ''
+                      }"></i>
+                      ${isOnline ? 'Network: Online' : 'Offline Mode Active'}
+                    </span>
+                    <span class="text-[10px] underline">Toggle</span>
+                  </button>
+                </div>
+
+                <button
+                  onclick="handleLogout()"
+                  class="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[#E2EEF6] text-sm font-semibold text-[#454D5C] hover:bg-[#EEF8FE] hover:text-[#17213A]"
+                >
+                  <i data-lucide="log-out" class="w-4 h-4"></i>
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </aside>
+
+            <!-- Main Workspace Content -->
+            <main class="flex-1 flex flex-col min-w-0">
+              <div class="hidden lg:flex items-center justify-between bg-white border-b border-[#E2EEF6] px-8 py-4">
+                <div>
+                  <h1 class="text-lg font-bold text-[#17213A]">${escapeHtml(activeTabMeta.label)}</h1>
+                  <p class="text-xs text-[#454D5C]">StallSync • Smart Stall Collection Management</p>
+                </div>
+                <div class="flex items-center gap-2.5">
+                  ${
+                    !isOnline
+                      ? `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FEF6E4] border border-[#F5C46D] text-xs font-semibold text-[#8A5A00]">
+                          <i data-lucide="wifi-off" class="w-3.5 h-3.5"></i>
+                          Offline Queue (${queueCount})
+                        </span>`
+                      : ''
+                  }
+                  <div class="px-3.5 py-1.5 rounded-xl bg-[#EEF8FE] border border-[#D4ECFC] text-xs font-semibold text-[#17213A]">
+                    ${escapeHtml(assignedCounter?.name || 'Counter 01')}
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+                ${workspaceContent}
+              </div>
+
+              <!-- Application Footer -->
+              <footer class="bg-white border-t border-[#E2EEF6] px-6 py-4 mt-auto">
+                <div class="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+                  ${renderLogo({ compact: true })}
+                  <p class="text-xs text-[#454D5C] text-center">
+                    Smart Stall Collection Management • Multi-Counter Financial Reconciliation
+                  </p>
+                  <span class="text-xs font-medium text-[#454D5C]">
+                    Status: ${isOnline ? 'Connected' : 'Offline Queue'}
+                  </span>
+                </div>
+              </footer>
+            </main>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 8. USER / OPERATOR MOBILE-FIRST COLLECTION POS
+    // =========================================================================
+    function renderOperatorCollectionView(assignedCounter, merged) {
+      const isOnline = isAppOnline();
+      const todayStr = getTodayDateStr();
+      const counterToday = merged.filter(
+        (c) =>
+          c.counterId === assignedCounter?.id &&
+          c.createdAt &&
+          c.createdAt.startsWith(todayStr)
+      );
+      const todayCash = counterToday
+        .filter((c) => c.paymentMethod === 'Cash' && c.paymentStatus === 'Confirmed')
+        .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+      const todayUpi = counterToday
+        .filter((c) => isUpiMethod(c.paymentMethod) && c.paymentStatus === 'Confirmed')
+        .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+
+      const filteredProducts = state.products.filter((p) => {
+        if (!p.isActive) return false;
+        const matchCat = state.posCategory === 'All' || p.category === state.posCategory;
+        const matchSearch = p.name.toLowerCase().includes(state.posSearch.toLowerCase());
+        return matchCat && matchSearch;
+      });
+
+      const selectedProduct = state.products.find((p) => p.id === state.selectedProductId);
+
+      return `
+        <div class="space-y-5">
+          <!-- Counter Summary Bar -->
+          <div class="bg-white rounded-2xl p-4 border border-[#E2EEF6] shadow-xs flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-11 h-11 rounded-xl bg-[#EEF8FE] border border-[#D4ECFC] flex items-center justify-center text-[#4DBEF8]">
+                <i data-lucide="store" class="w-5 h-5"></i>
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <h2 class="text-base font-bold text-[#17213A]">${escapeHtml(
+                    assignedCounter?.name || 'Counter 01'
+                  )}</h2>
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#E8F7F8] text-[#1F6B73]">
+                    Active POS
+                  </span>
+                </div>
+                <p class="text-xs text-[#454D5C]">
+                  User: <strong>${escapeHtml(state.currentUser.email)}</strong> • Tap a product to collect
+                </p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-4">
+              <div class="text-right">
+                <div class="text-[11px] text-[#454D5C]">Today Cash</div>
+                <div class="text-sm font-bold text-[#17213A]">${formatCurrency(todayCash)}</div>
+              </div>
+              <div class="h-7 w-px bg-[#E2EEF6]"></div>
+              <div class="text-right">
+                <div class="text-[11px] text-[#454D5C]">Today GPay / UPI</div>
+                <div class="text-sm font-bold text-[#4DBEF8]">${formatCurrency(todayUpi)}</div>
+              </div>
+              <button
+                onclick="setActiveTab('collections', false)"
+                class="px-3 py-2 rounded-xl bg-[#EEF8FE] hover:bg-[#DCEFFC] text-xs font-semibold text-[#17213A] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <i data-lucide="history" class="w-3.5 h-3.5"></i>
+                <span>History (${counterToday.length})</span>
+              </button>
+            </div>
+          </div>
+
+          ${
+            !isOnline
+              ? `<div class="p-3.5 rounded-2xl bg-[#FEF6E4] border border-[#F5C46D] flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-2.5 text-xs text-[#8A5A00]">
+                    <i data-lucide="wifi-off" class="w-4 h-4 shrink-0"></i>
+                    <span><strong>Offline Mode Active:</strong> Collections are stored locally and will auto-sync when connectivity returns.</span>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-full bg-white text-xs font-bold text-[#8A5A00]">
+                    ${state.offlineQueue.length} Queued
+                  </span>
+                </div>`
+              : ''
+          }
+
+          <!-- Search & Category Filter Strip -->
+          <div class="space-y-3">
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#454D5C]"></i>
+              <input
+                type="text"
+                value="${escapeHtml(state.posSearch)}"
+                oninput="updatePosSearch(this.value)"
+                placeholder="Quick search product..."
+                class="w-full pl-10 pr-4 py-3 rounded-xl bg-white border border-[#E2EEF6] text-sm text-[#17213A] focus:outline-none focus:border-[#4DBEF8]"
+              />
+            </div>
+
+            <div class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              ${['All', ...PRODUCT_CATEGORIES]
+                .map((cat) => {
+                  const active = state.posCategory === cat;
+                  return `
+                    <button
+                      onclick="setPosCategory('${escapeHtml(cat)}')"
+                      class="px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#4DBEF8] text-white shadow-xs'
+                          : 'bg-white text-[#454D5C] border border-[#E2EEF6] hover:bg-[#EEF8FE]'
+                      }"
+                    >
+                      ${escapeHtml(cat)}
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+
+          <!-- Mobile-First Large Product Cards -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+            ${
+              filteredProducts.length > 0
+                ? filteredProducts
+                    .map(
+                      (prod) => `
+                  <button
+                    onclick="openProductDrawer('${prod.id}')"
+                    class="group text-left bg-white hover:bg-[#EEF8FE]/60 active:scale-[0.98] rounded-2xl p-4 border border-[#E2EEF6] hover:border-[#4DBEF8] shadow-xs transition-all flex flex-col justify-between min-h-[124px] cursor-pointer"
+                  >
+                    <div class="flex items-start justify-between w-full">
+                      <div class="w-10 h-10 rounded-xl bg-[#EEF8FE] group-hover:bg-white text-[#4DBEF8] flex items-center justify-center border border-[#D4ECFC]">
+                        <i data-lucide="${escapeHtml(prod.icon || 'shopping-bag')}" class="w-5 h-5"></i>
+                      </div>
+                      <span class="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[#F7FBFE] text-[#454D5C] border border-[#E2EEF6]">
+                        ${escapeHtml(prod.category)}
+                      </span>
+                    </div>
+                    <div class="mt-3">
+                      <div class="font-bold text-sm text-[#17213A] line-clamp-1">${escapeHtml(
+                        prod.name
+                      )}</div>
+                      <div class="text-base font-extrabold text-[#4DBEF8] mt-0.5">${formatCurrency(
+                        prod.price
+                      )}</div>
+                    </div>
+                  </button>`
+                    )
+                    .join('')
+                : `<div class="col-span-full bg-white rounded-2xl p-8 text-center border border-[#E2EEF6]">
+                    <p class="text-sm font-semibold text-[#17213A]">No active products match your filter</p>
+                  </div>`
+            }
+          </div>
+
+          <!-- Product Quantity & Payment Selection Drawer -->
+          ${
+            selectedProduct
+              ? `
+            <div class="fixed inset-0 z-50 bg-[#17213A]/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl p-6 border border-[#E2EEF6] shadow-2xl space-y-5">
+                <div class="flex items-start justify-between">
+                  <div class="flex items-center gap-3">
+                    <div class="w-12 h-12 rounded-2xl bg-[#EEF8FE] text-[#4DBEF8] flex items-center justify-center border border-[#D4ECFC]">
+                      <i data-lucide="${escapeHtml(
+                        selectedProduct.icon || 'shopping-bag'
+                      )}" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                      <span class="text-[11px] font-semibold text-[#65B9C1]">${escapeHtml(
+                        selectedProduct.category
+                      )}</span>
+                      <h3 class="text-lg font-bold text-[#17213A]">${escapeHtml(
+                        selectedProduct.name
+                      )}</h3>
+                      <p class="text-xs text-[#454D5C]">Unit Price: <strong>${formatCurrency(
+                        selectedProduct.price
+                      )}</strong></p>
+                    </div>
+                  </div>
+                  <button onclick="closeProductDrawer()" class="p-2 rounded-xl bg-[#F7FBFE] text-[#454D5C] hover:text-[#17213A]">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                  </button>
+                </div>
+
+                <!-- Touch Quantity Stepper -->
+                <div class="bg-[#EEF8FE] rounded-2xl p-4 border border-[#D4ECFC] flex items-center justify-between">
+                  <span class="text-sm font-bold text-[#17213A]">Quantity</span>
+                  <div class="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onclick="adjustPosQty(-1)"
+                      class="w-11 h-11 rounded-xl bg-white border border-[#D4ECFC] flex items-center justify-center text-[#17213A] hover:bg-[#4DBEF8] hover:text-white"
+                    >
+                      <i data-lucide="minus" class="w-5 h-5"></i>
+                    </button>
+                    <span class="w-10 text-center text-xl font-extrabold text-[#17213A]">${
+                      state.posQuantity
+                    }</span>
+                    <button
+                      type="button"
+                      onclick="adjustPosQty(1)"
+                      class="w-11 h-11 rounded-xl bg-white border border-[#D4ECFC] flex items-center justify-center text-[#17213A] hover:bg-[#4DBEF8] hover:text-white"
+                    >
+                      <i data-lucide="plus" class="w-5 h-5"></i>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between px-2">
+                  <span class="text-sm font-semibold text-[#454D5C]">Total Collection</span>
+                  <span class="text-2xl font-extrabold text-[#17213A]">${formatCurrency(
+                    Number(selectedProduct.price) * state.posQuantity
+                  )}</span>
+                </div>
+
+                <!-- Cash vs Google Pay / UPI Buttons -->
+                <div class="grid grid-cols-2 gap-3 pt-1">
+                  <button
+                    type="button"
+                    onclick="recordCollection('Cash')"
+                    class="flex flex-col items-center justify-center gap-2 py-4 px-4 rounded-2xl bg-[#65B9C1] hover:bg-[#53A8B0] text-white font-bold shadow-sm transition-all cursor-pointer"
+                  >
+                    <i data-lucide="banknote" class="w-6 h-6"></i>
+                    <span class="text-sm">Cash</span>
+                    <span class="text-[10px] font-medium opacity-90">Add as Cash</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onclick="recordCollection('GPay / UPI')"
+                    class="flex flex-col items-center justify-center gap-2 py-4 px-4 rounded-2xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white font-bold shadow-sm transition-all cursor-pointer"
+                  >
+                    <i data-lucide="qr-code" class="w-6 h-6"></i>
+                    <span class="text-sm">Google Pay / UPI</span>
+                    <span class="text-[10px] font-medium opacity-90">Add as GPay / UPI</span>
+                  </button>
+                </div>
+              </div>
+            </div>`
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 9. ADMIN OVERVIEW DASHBOARD
+    // =========================================================================
+    function renderAdminDashboard(summary, merged) {
+      const isProfitable = summary.netProfit >= 0;
+      const pendingUserRequests = state.staffList.filter(
+        (u) => u.role === 'operator' && u.approvalStatus === 'Pending'
+      );
+
+      const kpiCards = [
+        {
+          title: 'Total Cash Collected',
+          amount: summary.confirmedCash,
+          icon: 'banknote',
+          accent: '#65B9C1',
+          sub: 'Treated as physical cash'
+        },
+        {
+          title: 'GPay / UPI Collections',
+          amount: summary.gpayUpiTotal,
+          icon: 'smartphone',
+          accent: '#4DBEF8',
+          sub: 'Added directly via GPay / UPI'
+        },
+        {
+          title: 'Total Collections',
+          amount: summary.totalConfirmed,
+          icon: 'wallet',
+          accent: '#17213A',
+          sub: 'Cash + GPay / UPI'
+        },
+        {
+          title: 'Overall Expenditure',
+          amount: summary.approvedExpenses,
+          icon: 'receipt',
+          accent: '#454D5C',
+          sub: 'Approved event expenses'
+        },
+        {
+          title: 'Pending Expenditure',
+          amount: summary.pendingExpensesAmount,
+          icon: 'clock',
+          accent: '#F5C46D',
+          sub: `${summary.pendingExpensesCount} awaiting approval`
+        },
+        {
+          title: 'Net Profit',
+          amount: summary.netProfit,
+          icon: 'trending-up',
+          accent: isProfitable ? '#65B9C1' : '#EF4444',
+          sub: `${isProfitable ? 'Profit' : 'Deficit'} • Margin ${summary.profitMargin}%`,
+          highlight: true
+        }
+      ];
+
+      const counterRows = state.counters.map((counter) => {
+        const items = merged.filter((c) => c.counterId === counter.id);
+        const cash = items
+          .filter((c) => c.paymentMethod === 'Cash' && c.paymentStatus === 'Confirmed')
+          .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+        const upi = items
+          .filter((c) => isUpiMethod(c.paymentMethod) && c.paymentStatus === 'Confirmed')
+          .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+        const expenditure = state.expensesData
+          .filter((e) => e.counterId === counter.id && e.status === 'Approved')
+          .reduce((s, e) => s + Number(e.amount || 0), 0);
+        const total = cash + upi;
+        const profit = total - expenditure;
+        return {
+          ...counter,
+          cash,
+          upi,
+          total,
+          expenditure,
+          profit
+        };
+      });
+
+      const maxBarVal = Math.max(
+        1,
+        ...counterRows.map((r) => Math.max(r.total, r.expenditure))
+      );
+
+      const totalPay = Math.max(1, summary.confirmedCash + summary.gpayUpiTotal);
+      const cashPct = Math.round((summary.confirmedCash / totalPay) * 100);
+      const upiPct = summary.totalConfirmed > 0 ? 100 - cashPct : 0;
+
+      const expCatMap = {};
+      state.expensesData
+        .filter((e) => e.status === 'Approved')
+        .forEach((e) => {
+          expCatMap[e.category] = (expCatMap[e.category] || 0) + Number(e.amount || 0);
+        });
+      const expCatRows = Object.entries(expCatMap);
+
+      const pendingExpenses = state.expensesData
+        .filter((e) => e.status === 'Pending')
+        .slice(0, 4);
+
+      return `
+        <div class="space-y-6">
+          ${
+            pendingUserRequests.length > 0
+              ? `<div class="p-4 rounded-2xl bg-[#FEF6E4] border border-[#F5C46D] flex flex-wrap items-center justify-between gap-3">
+                  <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-white text-[#8A5A00] flex items-center justify-center shrink-0">
+                      <i data-lucide="user-check" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                      <div class="text-xs font-bold text-[#17213A]">
+                        ${pendingUserRequests.length} User Login Request${
+                          pendingUserRequests.length > 1 ? 's' : ''
+                        } Awaiting Admin Approval
+                      </div>
+                      <p class="text-[11px] text-[#454D5C] mt-0.5">
+                        ${pendingUserRequests.map((u) => escapeHtml(u.email)).join(', ')}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onclick="setActiveTab('users')"
+                    class="px-4 py-2 rounded-xl bg-[#17213A] hover:bg-[#253356] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Review &amp; Approve →
+                  </button>
+                </div>`
+              : ''
+          }
+
+          <!-- 6 Live Financial KPI Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            ${kpiCards
+              .map(
+                (card) => `
+              <div class="rounded-2xl p-5 border shadow-xs flex items-start justify-between ${
+                card.highlight
+                  ? 'bg-[#EEF8FE] border-[#4DBEF8]'
+                  : 'bg-white border-[#E2EEF6]'
+              }">
+                <div>
+                  <p class="text-xs font-semibold text-[#454D5C]">${card.title}</p>
+                  <div class="text-2xl font-extrabold text-[#17213A] mt-1.5">${formatCurrency(
+                    card.amount
+                  )}</div>
+                  <p class="text-xs mt-1.5 font-medium ${
+                    card.highlight ? 'text-[#17213A]' : 'text-[#454D5C]'
+                  }">${card.sub}</p>
+                </div>
+                <div
+                  class="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                  style="background-color:${card.highlight ? '#FFFFFF' : '#EEF8FE'};color:${
+                  card.accent
+                };"
+                >
+                  <i data-lucide="${card.icon}" class="w-5 h-5"></i>
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>
+
+          <!-- Counter-Wise Comparison & Payment Breakdown -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div class="lg:col-span-2 bg-white rounded-2xl p-5 border border-[#E2EEF6] shadow-xs space-y-4">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h3 class="text-sm font-bold text-[#17213A]">
+                    Counter-Wise Collections, Expenditure &amp; Net Profit
+                  </h3>
+                  <p class="text-xs text-[#454D5C]">
+                    Live profitability breakdown across all counters
+                  </p>
+                </div>
+                <button
+                  onclick="setActiveTab('expenses')"
+                  class="px-3 py-1.5 rounded-xl bg-[#EEF8FE] hover:bg-[#DCEFFC] text-xs font-semibold text-[#17213A] cursor-pointer"
+                >
+                  Manage Expenditure →
+                </button>
+              </div>
+
+              <!-- Visual Horizontal Comparison Bars -->
+              <div class="space-y-3 pt-1">
+                ${counterRows
+                  .map((r) => {
+                    const revWidth = Math.round((r.total / maxBarVal) * 100);
+                    const expWidth = Math.round((r.expenditure / maxBarVal) * 100);
+                    return `
+                      <div class="p-3 rounded-xl bg-[#F7FBFE] border border-[#E2EEF6] space-y-2">
+                        <div class="flex items-center justify-between text-xs">
+                          <span class="font-bold text-[#17213A]">${escapeHtml(r.name)}</span>
+                          <span class="font-bold ${
+                            r.profit >= 0 ? 'text-[#1F6B73]' : 'text-red-600'
+                          }">
+                            Net Profit: ${formatCurrency(r.profit)}
+                          </span>
+                        </div>
+                        <div class="space-y-1.5">
+                          <div class="flex items-center gap-2 text-[11px]">
+                            <span class="w-20 text-[#454D5C]">Collections</span>
+                            <div class="flex-1 h-2.5 rounded-full bg-white overflow-hidden border border-[#E2EEF6]">
+                              <div class="h-full bg-[#4DBEF8] rounded-full" style="width:${revWidth}%;"></div>
+                            </div>
+                            <span class="w-20 text-right font-bold text-[#17213A]">${formatCurrency(
+                              r.total
+                            )}</span>
+                          </div>
+                          <div class="flex items-center gap-2 text-[11px]">
+                            <span class="w-20 text-[#454D5C]">Expenditure</span>
+                            <div class="flex-1 h-2.5 rounded-full bg-white overflow-hidden border border-[#E2EEF6]">
+                              <div class="h-full bg-[#17213A] rounded-full" style="width:${expWidth}%;"></div>
+                            </div>
+                            <span class="w-20 text-right font-semibold text-[#454D5C]">${formatCurrency(
+                              r.expenditure
+                            )}</span>
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+
+              <!-- Counter Summary Table -->
+              <div class="overflow-x-auto pt-1">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="bg-[#EEF8FE] text-[11px] font-bold text-[#17213A]">
+                      <th class="py-2.5 px-3 rounded-l-lg">Counter</th>
+                      <th class="py-2.5 px-3 text-right">Cash</th>
+                      <th class="py-2.5 px-3 text-right">GPay / UPI</th>
+                      <th class="py-2.5 px-3 text-right">Total</th>
+                      <th class="py-2.5 px-3 text-right">Expenditure</th>
+                      <th class="py-2.5 px-3 text-right rounded-r-lg">Profit</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                    ${counterRows
+                      .map(
+                        (r) => `
+                      <tr class="hover:bg-[#F9FCFF]">
+                        <td class="py-2.5 px-3 font-bold text-[#17213A]">${escapeHtml(r.name)}</td>
+                        <td class="py-2.5 px-3 text-right">${formatCurrency(r.cash)}</td>
+                        <td class="py-2.5 px-3 text-right text-[#4DBEF8] font-medium">${formatCurrency(
+                          r.upi
+                        )}</td>
+                        <td class="py-2.5 px-3 text-right font-semibold">${formatCurrency(
+                          r.total
+                        )}</td>
+                        <td class="py-2.5 px-3 text-right text-[#454D5C]">${formatCurrency(
+                          r.expenditure
+                        )}</td>
+                        <td class="py-2.5 px-3 text-right font-extrabold ${
+                          r.profit >= 0 ? 'text-[#1F6B73]' : 'text-red-600'
+                        }">${formatCurrency(r.profit)}</td>
+                      </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Payment Breakdown & Expenditure by Category -->
+            <div class="bg-white rounded-2xl p-5 border border-[#E2EEF6] shadow-xs space-y-5">
+              <div>
+                <h3 class="text-sm font-bold text-[#17213A]">Payment Breakdown</h3>
+                <p class="text-xs text-[#454D5C] mb-4">Cash vs GPay / UPI Collections</p>
+
+                <div class="space-y-3">
+                  <div>
+                    <div class="flex justify-between text-xs mb-1">
+                      <span class="font-semibold text-[#17213A]">Cash (${cashPct}%)</span>
+                      <span class="font-bold text-[#17213A]">${formatCurrency(
+                        summary.confirmedCash
+                      )}</span>
+                    </div>
+                    <div class="w-full h-3 rounded-full bg-[#EEF8FE] overflow-hidden">
+                      <div class="h-full bg-[#65B9C1] rounded-full" style="width:${cashPct}%;"></div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div class="flex justify-between text-xs mb-1">
+                      <span class="font-semibold text-[#17213A]">GPay / UPI (${upiPct}%)</span>
+                      <span class="font-bold text-[#4DBEF8]">${formatCurrency(
+                        summary.gpayUpiTotal
+                      )}</span>
+                    </div>
+                    <div class="w-full h-3 rounded-full bg-[#EEF8FE] overflow-hidden">
+                      <div class="h-full bg-[#4DBEF8] rounded-full" style="width:${upiPct}%;"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-4 border-t border-[#E2EEF6]">
+                <h3 class="text-sm font-bold text-[#17213A]">Expenditure by Category</h3>
+                <p class="text-xs text-[#454D5C] mb-2.5">Approved spending breakdown</p>
+                <div class="space-y-2">
+                  ${
+                    expCatRows.length > 0
+                      ? expCatRows
+                          .map(
+                            ([cat, val]) => `
+                          <div class="flex items-center justify-between p-2.5 rounded-xl bg-[#F7FBFE] border border-[#E2EEF6] text-xs">
+                            <span class="font-medium text-[#17213A]">${escapeHtml(cat)}</span>
+                            <span class="font-bold text-[#17213A]">${formatCurrency(val)}</span>
+                          </div>`
+                          )
+                          .join('')
+                      : `<p class="text-xs text-[#454D5C] py-2">No approved expenditures yet.</p>`
+                  }
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Recent Transactions & Pending Expenditures -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div class="lg:col-span-2 bg-white rounded-2xl p-5 border border-[#E2EEF6] shadow-xs">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-bold text-[#17213A]">Recent Collections</h3>
+                <button
+                  onclick="setActiveTab('collections')"
+                  class="text-xs font-semibold text-[#4DBEF8] hover:underline cursor-pointer"
+                >
+                  View All →
+                </button>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="bg-[#EEF8FE] text-[11px] font-bold text-[#17213A]">
+                      <th class="py-2.5 px-3 rounded-l-lg">Entry</th>
+                      <th class="py-2.5 px-3">Counter</th>
+                      <th class="py-2.5 px-3">Product</th>
+                      <th class="py-2.5 px-3">Method</th>
+                      <th class="py-2.5 px-3">Status</th>
+                      <th class="py-2.5 px-3 text-right rounded-r-lg">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                    ${
+                      merged.length > 0
+                        ? merged
+                            .slice(0, 6)
+                            .map(
+                              (row) => `
+                            <tr class="hover:bg-[#F9FCFF]">
+                              <td class="py-2.5 px-3 font-mono text-[11px] text-[#454D5C]">${escapeHtml(
+                                row.entryId
+                              )}</td>
+                              <td class="py-2.5 px-3 font-semibold text-[#17213A]">${escapeHtml(
+                                row.counterName
+                              )}</td>
+                              <td class="py-2.5 px-3 text-[#454D5C]">${escapeHtml(
+                                row.productName
+                              )} ×${row.quantity}</td>
+                              <td class="py-2.5 px-3">${escapeHtml(row.paymentMethod)}</td>
+                              <td class="py-2.5 px-3">${renderStatusBadge(row.paymentStatus)}</td>
+                              <td class="py-2.5 px-3 text-right font-bold text-[#17213A]">${formatCurrency(
+                                row.totalAmount
+                              )}</td>
+                            </tr>`
+                            )
+                            .join('')
+                        : `<tr><td colspan="6" class="py-8 text-center text-xs text-[#454D5C]">No collections recorded yet.</td></tr>`
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-2xl p-5 border border-[#E2EEF6] shadow-xs">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-bold text-[#17213A]">Pending Expenditures</h3>
+                <button
+                  onclick="setActiveTab('expenses')"
+                  class="text-xs font-semibold text-[#4DBEF8] hover:underline cursor-pointer"
+                >
+                  Review All →
+                </button>
+              </div>
+              <div class="space-y-2.5">
+                ${
+                  pendingExpenses.length > 0
+                    ? pendingExpenses
+                        .map(
+                          (exp) => `
+                        <div class="p-3 rounded-xl bg-[#F7FBFE] border border-[#E2EEF6] flex items-center justify-between">
+                          <div>
+                            <div class="text-xs font-bold text-[#17213A]">${escapeHtml(
+                              exp.category
+                            )}</div>
+                            <div class="text-[11px] text-[#454D5C] line-clamp-1">${escapeHtml(
+                              exp.description
+                            )}</div>
+                          </div>
+                          <div class="text-xs font-extrabold text-[#17213A]">${formatCurrency(
+                            exp.amount
+                          )}</div>
+                        </div>`
+                        )
+                        .join('')
+                    : `<p class="text-xs text-[#454D5C] py-8 text-center">No pending expenditure approvals.</p>`
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 10. EXPENDITURE & PROFIT MANAGEMENT (ADMIN)
+    // =========================================================================
+    function renderExpensesView(summary) {
+      return `
+        <div class="space-y-6">
+          <div class="bg-white rounded-2xl p-5 border border-[#E2EEF6] grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <span class="text-xs text-[#454D5C]">Total Confirmed Collections</span>
+              <div class="text-xl font-extrabold text-[#17213A] mt-1">${formatCurrency(
+                summary.totalConfirmed
+              )}</div>
+            </div>
+            <div>
+              <span class="text-xs text-[#454D5C]">Overall Approved Expenditure</span>
+              <div class="text-xl font-extrabold text-[#454D5C] mt-1">− ${formatCurrency(
+                summary.approvedExpenses
+              )}</div>
+            </div>
+            <div class="sm:border-l sm:border-[#E2EEF6] sm:pl-4">
+              <span class="text-xs font-semibold text-[#4DBEF8]">Calculated Net Profit</span>
+              <div class="text-xl font-extrabold mt-1 ${
+                summary.netProfit >= 0 ? 'text-[#1F6B73]' : 'text-red-600'
+              }">
+                ${formatCurrency(summary.netProfit)} (${summary.profitMargin}%)
+              </div>
+            </div>
+          </div>
+
+          <form onsubmit="handleAddExpense(event)" class="bg-white rounded-2xl p-5 border border-[#E2EEF6] space-y-4">
+            <h3 class="text-sm font-bold text-[#17213A]">Record Stall Expenditure</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div>
+                <label class="block text-xs font-semibold mb-1">Category</label>
+                <select id="exp-category" class="w-full px-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs bg-white">
+                  ${EXPENSE_CATEGORIES.map(
+                    (c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`
+                  ).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold mb-1">Amount (₹)</label>
+                <input id="exp-amount" type="number" required min="1" step="0.5" placeholder="500" class="w-full px-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold mb-1">Date</label>
+                <input id="exp-date" type="date" required value="${getTodayDateStr()}" class="w-full px-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold mb-1">Counter</label>
+                <select id="exp-counter" class="w-full px-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs bg-white">
+                  ${state.counters
+                    .map(
+                      (c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold mb-1">Receipt Ref / Note</label>
+                <input id="exp-receipt" type="text" placeholder="Bill #01" class="w-full px-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+              </div>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-3">
+              <input id="exp-desc" type="text" required placeholder="Expenditure description..." class="flex-1 px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white text-xs font-semibold shrink-0 cursor-pointer">
+                + Add Expenditure
+              </button>
+            </div>
+          </form>
+
+          <div class="bg-white rounded-2xl border border-[#E2EEF6] overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-[#EEF8FE] text-xs font-bold text-[#17213A]">
+                    <th class="py-3.5 px-4">Date</th>
+                    <th class="py-3.5 px-4">Category</th>
+                    <th class="py-3.5 px-4">Description</th>
+                    <th class="py-3.5 px-4">Counter</th>
+                    <th class="py-3.5 px-4 text-right">Amount</th>
+                    <th class="py-3.5 px-4">Status</th>
+                    <th class="py-3.5 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                  ${
+                    state.expensesData.length > 0
+                      ? state.expensesData
+                          .map(
+                            (exp) => `
+                          <tr>
+                            <td class="py-3.5 px-4 text-[#454D5C]">${escapeHtml(exp.expenseDate)}</td>
+                            <td class="py-3.5 px-4 font-bold text-[#17213A]">${escapeHtml(
+                              exp.category
+                            )}</td>
+                            <td class="py-3.5 px-4">
+                              <div>${escapeHtml(exp.description)}</div>
+                              <div class="text-[11px] text-[#454D5C]">Ref: ${escapeHtml(
+                                exp.receiptNote
+                              )}</div>
+                            </td>
+                            <td class="py-3.5 px-4">${escapeHtml(exp.counterName)}</td>
+                            <td class="py-3.5 px-4 text-right font-extrabold text-[#17213A]">${formatCurrency(
+                              exp.amount
+                            )}</td>
+                            <td class="py-3.5 px-4">${renderStatusBadge(exp.status)}</td>
+                            <td class="py-3.5 px-4 text-right">
+                              ${
+                                exp.status === 'Pending'
+                                  ? `<div class="inline-flex gap-1.5">
+                                      <button onclick="reviewExpense('${exp.id}', 'Approved')" class="px-2.5 py-1 rounded-lg bg-[#65B9C1] text-white font-semibold cursor-pointer">Approve</button>
+                                      <button onclick="reviewExpense('${exp.id}', 'Rejected')" class="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 font-semibold cursor-pointer">Reject</button>
+                                    </div>`
+                                  : `<span class="text-[11px] text-[#454D5C]">By ${escapeHtml(
+                                      exp.reviewedBy || 'Admin'
+                                    )}</span>`
+                              }
+                            </td>
+                          </tr>`
+                          )
+                          .join('')
+                      : `<tr><td colspan="7" class="py-8 text-center text-xs text-[#454D5C]">No expenditures recorded yet.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 11. COUNTER MANAGEMENT (ADMIN)
+    // =========================================================================
+    function renderCountersView(merged) {
+      return `
+        <div class="space-y-6">
+          <form onsubmit="handleAddCounter(event)" class="bg-white rounded-2xl p-5 border border-[#E2EEF6] flex flex-col sm:flex-row gap-3 items-end">
+            <div class="flex-1 w-full">
+              <label class="block text-xs font-semibold text-[#17213A] mb-1">Counter Name</label>
+              <input id="cnt-name" type="text" required placeholder="e.g., Counter 04" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+            </div>
+            <div class="flex-1 w-full">
+              <label class="block text-xs font-semibold text-[#17213A] mb-1">Stall Area / Note</label>
+              <input id="cnt-loc" type="text" placeholder="e.g., North Stall Area" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+            </div>
+            <button type="submit" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white text-xs font-semibold shrink-0 cursor-pointer">
+              + Add Counter
+            </button>
+          </form>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            ${state.counters
+              .map((cnt) => {
+                const txns = merged.filter((c) => c.counterId === cnt.id);
+                const total = txns
+                  .filter((c) => c.paymentStatus === 'Confirmed')
+                  .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+                const ops = state.staffList.filter(
+                  (s) =>
+                    s.role === 'operator' &&
+                    s.approvalStatus === 'Approved' &&
+                    s.assignedCounterId === cnt.id
+                );
+                return `
+                  <div class="bg-white rounded-2xl p-5 border border-[#E2EEF6] shadow-xs flex flex-col justify-between space-y-4">
+                    <div>
+                      <div class="flex items-center justify-between">
+                        <h4 class="text-base font-bold text-[#17213A]">${escapeHtml(cnt.name)}</h4>
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                          cnt.isActive ? 'bg-[#E8F7F8] text-[#1F6B73]' : 'bg-gray-100 text-gray-500'
+                        }">${cnt.isActive ? 'Active' : 'Inactive'}</span>
+                      </div>
+                      <p class="text-xs text-[#454D5C] mt-1">${escapeHtml(cnt.location)}</p>
+
+                      <div class="mt-4 p-3 rounded-xl bg-[#EEF8FE] border border-[#D4ECFC]">
+                        <span class="text-[11px] text-[#454D5C]">Total Collections</span>
+                        <div class="text-xl font-extrabold text-[#17213A]">${formatCurrency(
+                          total
+                        )}</div>
+                      </div>
+
+                      <div class="mt-3">
+                        <label class="block text-[11px] font-semibold text-[#454D5C] mb-1">
+                          Assigned Users (${ops.length})
+                        </label>
+                        <select onchange="assignOperatorToCounter('${
+                          cnt.id
+                        }', this.value)" class="w-full px-3 py-2 rounded-xl border border-[#DCEAF5] text-xs bg-white">
+                          <option value="">Assign approved user...</option>
+                          ${state.staffList
+                            .filter(
+                              (s) => s.role === 'operator' && s.approvalStatus === 'Approved'
+                            )
+                            .map(
+                              (op) =>
+                                `<option value="${op.id}" ${
+                                  op.assignedCounterId === cnt.id ? 'selected' : ''
+                                }>${escapeHtml(op.email)}</option>`
+                            )
+                            .join('')}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div class="pt-3 border-t border-[#E2EEF6] flex items-center justify-between gap-2">
+                      <button onclick="openEditCounterModal('${
+                        cnt.id
+                      }')" class="px-3 py-1.5 rounded-lg border border-[#E2EEF6] text-xs font-semibold hover:bg-[#EEF8FE]">Edit</button>
+                      <button onclick="inspectCounterModal('${
+                        cnt.id
+                      }')" class="px-3 py-1.5 rounded-lg bg-[#EEF8FE] text-xs font-semibold text-[#17213A]">Collections (${
+                  txns.length
+                })</button>
+                      <button onclick="toggleCounterActive('${
+                        cnt.id
+                      }')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#454D5C] hover:text-[#17213A]">${
+                  cnt.isActive ? 'Deactivate' : 'Activate'
+                }</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 12. PRODUCT MANAGEMENT (ADMIN)
+    // =========================================================================
+    function renderProductsView() {
+      const filtered = state.products.filter(
+        (p) => state.adminProdCategory === 'All' || p.category === state.adminProdCategory
+      );
+
+      return `
+        <div class="space-y-6">
+          <form onsubmit="handleAddProduct(event)" class="bg-white rounded-2xl p-5 border border-[#E2EEF6] grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <div>
+              <label class="block text-xs font-semibold text-[#17213A] mb-1">Product Name</label>
+              <input id="prod-name" type="text" required placeholder="e.g., Mango Juice" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-[#17213A] mb-1">Category</label>
+              <select id="prod-cat" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs bg-white">
+                ${PRODUCT_CATEGORIES.map(
+                  (c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`
+                ).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-[#17213A] mb-1">Selling Price (₹)</label>
+              <input id="prod-price" type="number" required min="1" step="0.5" placeholder="40" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+            </div>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white text-xs font-semibold cursor-pointer">
+              + Add Product
+            </button>
+          </form>
+
+          <div class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            ${['All', ...PRODUCT_CATEGORIES]
+              .map(
+                (cat) => `
+              <button
+                onclick="setAdminProdCategory('${escapeHtml(cat)}')"
+                class="px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  state.adminProdCategory === cat
+                    ? 'bg-[#17213A] text-white'
+                    : 'bg-white border border-[#E2EEF6] text-[#454D5C]'
+                }"
+              >${escapeHtml(cat)}</button>`
+              )
+              .join('')}
+          </div>
+
+          <div class="bg-white rounded-2xl border border-[#E2EEF6] overflow-hidden shadow-xs">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-[#EEF8FE] text-xs font-bold text-[#17213A]">
+                    <th class="py-3.5 px-4">Product</th>
+                    <th class="py-3.5 px-4">Category</th>
+                    <th class="py-3.5 px-4 text-right">Selling Price</th>
+                    <th class="py-3.5 px-4">Status</th>
+                    <th class="py-3.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                  ${filtered
+                    .map(
+                      (p) => `
+                    <tr class="hover:bg-[#F9FCFF]">
+                      <td class="py-3.5 px-4 font-bold text-[#17213A]">${escapeHtml(p.name)}</td>
+                      <td class="py-3.5 px-4 text-[#454D5C]">${escapeHtml(p.category)}</td>
+                      <td class="py-3.5 px-4 text-right font-extrabold text-[#17213A]">${formatCurrency(
+                        p.price
+                      )}</td>
+                      <td class="py-3.5 px-4">
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                          p.isActive ? 'bg-[#E8F7F8] text-[#1F6B73]' : 'bg-gray-100 text-gray-500'
+                        }">${p.isActive ? 'Active' : 'Inactive'}</span>
+                      </td>
+                      <td class="py-3.5 px-4 text-right space-x-2">
+                        <button onclick="openEditProductModal('${
+                          p.id
+                        }')" class="px-3 py-1.5 rounded-lg border border-[#E2EEF6] text-xs font-semibold hover:bg-[#EEF8FE]">Edit Price</button>
+                        <button onclick="toggleProductActive('${
+                          p.id
+                        }')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#454D5C] hover:text-[#17213A]">${
+                        p.isActive ? 'Deactivate' : 'Activate'
+                      }</button>
+                      </td>
+                    </tr>`
+                    )
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 13. USER APPROVALS & MANAGEMENT (ADMIN)
+    // =========================================================================
+    function renderUsersView() {
+      const pendingUsers = state.staffList.filter(
+        (u) => u.role === 'operator' && u.approvalStatus === 'Pending'
+      );
+      const reviewedUsers = state.staffList.filter(
+        (u) => u.role === 'operator' && u.approvalStatus !== 'Pending'
+      );
+
+      return `
+        <div class="space-y-6">
+          <!-- Pending User Login Requests -->
+          <div class="bg-white rounded-2xl border border-[#E2EEF6] overflow-hidden">
+            <div class="p-5 border-b border-[#E2EEF6] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="text-sm font-bold text-[#17213A]">
+                  Pending User Login Requests (${pendingUsers.length})
+                </h3>
+                <p class="text-xs text-[#454D5C]">
+                  Review users who signed in with their Mail ID and set a password. Assign a counter and approve to grant POS access.
+                </p>
+              </div>
+              <span class="px-3 py-1 rounded-full bg-[#FEF6E4] border border-[#F5C46D] text-xs font-semibold text-[#8A5A00]">
+                Admin Verification Queue
+              </span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-[#EEF8FE] text-xs font-bold text-[#17213A]">
+                    <th class="py-3.5 px-4">User</th>
+                    <th class="py-3.5 px-4">Mail ID</th>
+                    <th class="py-3.5 px-4">Requested At</th>
+                    <th class="py-3.5 px-4">Assign Counter</th>
+                    <th class="py-3.5 px-4 text-right">Admin Review</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                  ${
+                    pendingUsers.length > 0
+                      ? pendingUsers
+                          .map(
+                            (u) => `
+                          <tr class="bg-[#FFFDF7]">
+                            <td class="py-3.5 px-4 font-bold text-[#17213A]">${escapeHtml(u.name)}</td>
+                            <td class="py-3.5 px-4 font-mono text-[#17213A]">${escapeHtml(u.email)}</td>
+                            <td class="py-3.5 px-4 text-[#454D5C]">${formatDateTime(
+                              u.requestedAt
+                            )}</td>
+                            <td class="py-3.5 px-4">
+                              <select
+                                onchange="updateUserCounter('${escapeHtml(u.id)}', this.value)"
+                                class="px-2.5 py-1.5 rounded-lg border border-[#DCEAF5] text-xs bg-white"
+                              >
+                                ${state.counters
+                                  .map(
+                                    (c) =>
+                                      `<option value="${escapeHtml(c.id)}" ${
+                                        u.assignedCounterId === c.id ? 'selected' : ''
+                                      }>${escapeHtml(c.name)}</option>`
+                                  )
+                                  .join('')}
+                              </select>
+                            </td>
+                            <td class="py-3.5 px-4 text-right space-x-1.5">
+                              <button
+                                onclick="approveUserLogin('${escapeHtml(u.id)}')"
+                                class="px-3.5 py-1.5 rounded-lg bg-[#65B9C1] hover:bg-[#53A8B0] text-white text-xs font-semibold cursor-pointer"
+                              >
+                                Approve Login
+                              </button>
+                              <button
+                                onclick="rejectUserLogin('${escapeHtml(u.id)}')"
+                                class="px-3.5 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold cursor-pointer"
+                              >
+                                Reject
+                              </button>
+                            </td>
+                          </tr>`
+                          )
+                          .join('')
+                      : `<tr><td colspan="5" class="py-8 text-center text-xs text-[#454D5C]">No pending user login requests right now.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Reviewed Users -->
+          <div class="bg-white rounded-2xl border border-[#E2EEF6] overflow-hidden">
+            <div class="p-5 border-b border-[#E2EEF6]">
+              <h3 class="text-sm font-bold text-[#17213A]">
+                Reviewed Users (${reviewedUsers.length})
+              </h3>
+              <p class="text-xs text-[#454D5C]">
+                Manage counter assignments, password resets, or access status for approved users.
+              </p>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-[#EEF8FE] text-xs font-bold text-[#17213A]">
+                    <th class="py-3.5 px-4">User</th>
+                    <th class="py-3.5 px-4">Mail ID</th>
+                    <th class="py-3.5 px-4">Assigned Counter</th>
+                    <th class="py-3.5 px-4">Status</th>
+                    <th class="py-3.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                  ${
+                    reviewedUsers.length > 0
+                      ? reviewedUsers
+                          .map((u) => {
+                            const isRejected = u.approvalStatus === 'Rejected';
+                            const badgeLabel = isRejected
+                              ? 'Rejected'
+                              : u.isActive
+                              ? 'Approved & Active'
+                              : 'Deactivated';
+                            const badgeClass = isRejected
+                              ? 'bg-red-50 text-red-700'
+                              : u.isActive
+                              ? 'bg-[#E8F7F8] text-[#1F6B73]'
+                              : 'bg-gray-100 text-gray-500';
+                            return `
+                              <tr>
+                                <td class="py-3.5 px-4 font-bold text-[#17213A]">${escapeHtml(
+                                  u.name
+                                )}</td>
+                                <td class="py-3.5 px-4 font-mono text-[#17213A]">${escapeHtml(
+                                  u.email
+                                )}</td>
+                                <td class="py-3.5 px-4">
+                                  <select
+                                    onchange="updateUserCounter('${escapeHtml(u.id)}', this.value)"
+                                    class="px-2.5 py-1.5 rounded-lg border border-[#DCEAF5] text-xs bg-white"
+                                  >
+                                    ${state.counters
+                                      .map(
+                                        (c) =>
+                                          `<option value="${escapeHtml(c.id)}" ${
+                                            u.assignedCounterId === c.id ? 'selected' : ''
+                                          }>${escapeHtml(c.name)}</option>`
+                                      )
+                                      .join('')}
+                                  </select>
+                                </td>
+                                <td class="py-3.5 px-4">
+                                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${badgeClass}">
+                                    ${badgeLabel}
+                                  </span>
+                                </td>
+                                <td class="py-3.5 px-4 text-right space-x-1.5">
+                                  ${
+                                    isRejected
+                                      ? `<button onclick="approveUserLogin('${escapeHtml(
+                                          u.id
+                                        )}')" class="px-3 py-1.5 rounded-lg bg-[#65B9C1] text-white text-xs font-semibold">
+                                          Approve
+                                        </button>`
+                                      : `<button onclick="openResetUserPasswordModal('${escapeHtml(
+                                          u.id
+                                        )}')" class="px-3 py-1.5 rounded-lg border border-[#E2EEF6] text-xs font-semibold hover:bg-[#EEF8FE]">
+                                          Reset Password
+                                        </button>
+                                        <button onclick="toggleUserActive('${escapeHtml(
+                                          u.id
+                                        )}')" class="px-3 py-1.5 rounded-lg border border-[#E2EEF6] text-xs font-semibold hover:bg-[#EEF8FE]">
+                                          ${u.isActive ? 'Deactivate' : 'Activate'}
+                                        </button>`
+                                  }
+                                </td>
+                              </tr>`;
+                          })
+                          .join('')
+                      : `<tr><td colspan="5" class="py-8 text-center text-xs text-[#454D5C]">No reviewed user accounts yet.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 14. COLLECTION HISTORY (SEARCHABLE, FILTERABLE, READ-ONLY FOR USERS)
+    // =========================================================================
+    function renderCollectionHistoryView(assignedCounter, merged) {
+      const isOperator = state.currentUser.role === 'operator';
+      const rows = merged
+        .filter((item) => {
+          if (isOperator && item.counterId !== assignedCounter?.id) return false;
+          if (!isOperator && state.histCounter !== 'all' && item.counterId !== state.histCounter) {
+            return false;
+          }
+          if (state.histMethod !== 'all') {
+            if (state.histMethod === 'Cash' && item.paymentMethod !== 'Cash') return false;
+            if (state.histMethod === 'GPay / UPI' && !isUpiMethod(item.paymentMethod)) return false;
+          }
+          if (state.histSearch.trim()) {
+            const q = state.histSearch.toLowerCase();
+            const hit =
+              item.entryId?.toLowerCase().includes(q) ||
+              item.productName?.toLowerCase().includes(q) ||
+              item.operatorName?.toLowerCase().includes(q) ||
+              (item.upiReference && item.upiReference.toLowerCase().includes(q));
+            if (!hit) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          if (state.histSort === 'oldest') return new Date(a.createdAt) - new Date(b.createdAt);
+          if (state.histSort === 'highest') return Number(b.totalAmount) - Number(a.totalAmount);
+          return new Date(b.createdAt) - new Date(a.createdAt);
+        });
+
+      return `
+        <div class="space-y-5">
+          <div class="bg-white rounded-2xl p-4 border border-[#E2EEF6] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div class="lg:col-span-2 relative">
+              <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#454D5C]"></i>
+              <input
+                type="text"
+                value="${escapeHtml(state.histSearch)}"
+                oninput="updateHistFilter('histSearch', this.value)"
+                placeholder="Search Entry ID, Product, User, UPI Ref..."
+                class="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs"
+              />
+            </div>
+
+            <select
+              ${isOperator ? 'disabled' : ''}
+              onchange="updateHistFilter('histCounter', this.value)"
+              class="px-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs bg-white disabled:bg-gray-50"
+            >
+              <option value="all" ${state.histCounter === 'all' ? 'selected' : ''}>All Counters</option>
+              ${state.counters
+                .map(
+                  (c) =>
+                    `<option value="${c.id}" ${
+                      (isOperator ? assignedCounter?.id : state.histCounter) === c.id
+                        ? 'selected'
+                        : ''
+                    }>${escapeHtml(c.name)}</option>`
+                )
+                .join('')}
+            </select>
+
+            <select onchange="updateHistFilter('histMethod', this.value)" class="px-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs bg-white">
+              <option value="all" ${state.histMethod === 'all' ? 'selected' : ''}>All Payment Methods</option>
+              <option value="Cash" ${state.histMethod === 'Cash' ? 'selected' : ''}>Cash</option>
+              <option value="GPay / UPI" ${state.histMethod === 'GPay / UPI' ? 'selected' : ''}>GPay / UPI</option>
+            </select>
+
+            <select onchange="updateHistFilter('histSort', this.value)" class="px-3 py-2.5 rounded-xl border border-[#DCEAF5] text-xs bg-white">
+              <option value="newest" ${state.histSort === 'newest' ? 'selected' : ''}>Sort: Newest First</option>
+              <option value="oldest" ${state.histSort === 'oldest' ? 'selected' : ''}>Sort: Oldest First</option>
+              <option value="highest" ${state.histSort === 'highest' ? 'selected' : ''}>Sort: Highest Amount</option>
+            </select>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-[#E2EEF6] overflow-hidden shadow-xs">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-[#EEF8FE] text-[11px] font-bold text-[#17213A]">
+                    <th class="py-3 px-3.5">Entry ID</th>
+                    <th class="py-3 px-3.5">Date &amp; Time</th>
+                    <th class="py-3 px-3.5">Counter</th>
+                    <th class="py-3 px-3.5">User</th>
+                    <th class="py-3 px-3.5">Product</th>
+                    <th class="py-3 px-3.5 text-center">Qty</th>
+                    <th class="py-3 px-3.5 text-right">Unit Price</th>
+                    <th class="py-3 px-3.5 text-right">Total</th>
+                    <th class="py-3 px-3.5">Method</th>
+                    <th class="py-3 px-3.5">Status</th>
+                    <th class="py-3 px-3.5">Sync</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                  ${
+                    rows.length > 0
+                      ? rows
+                          .map(
+                            (r) => `
+                          <tr class="hover:bg-[#F9FCFF]">
+                            <td class="py-3 px-3.5 font-mono text-[11px] font-semibold text-[#17213A]">${escapeHtml(
+                              r.entryId
+                            )}</td>
+                            <td class="py-3 px-3.5 text-[#454D5C] whitespace-nowrap">${formatDateTime(
+                              r.createdAt
+                            )}</td>
+                            <td class="py-3 px-3.5 font-semibold text-[#17213A]">${escapeHtml(
+                              r.counterName
+                            )}</td>
+                            <td class="py-3 px-3.5 text-[#454D5C]">${escapeHtml(r.operatorName)}</td>
+                            <td class="py-3 px-3.5 font-medium text-[#17213A]">${escapeHtml(
+                              r.productName
+                            )}</td>
+                            <td class="py-3 px-3.5 text-center">${r.quantity}</td>
+                            <td class="py-3 px-3.5 text-right text-[#454D5C]">${formatCurrency(
+                              r.unitPrice
+                            )}</td>
+                            <td class="py-3 px-3.5 text-right font-extrabold text-[#17213A]">${formatCurrency(
+                              r.totalAmount
+                            )}</td>
+                            <td class="py-3 px-3.5">${escapeHtml(
+                              r.paymentMethod === 'UPI' ? 'GPay / UPI' : r.paymentMethod
+                            )}</td>
+                            <td class="py-3 px-3.5">${renderStatusBadge(r.paymentStatus)}</td>
+                            <td class="py-3 px-3.5">${renderStatusBadge(
+                              r.syncStatus || 'Synced'
+                            )}</td>
+                          </tr>`
+                          )
+                          .join('')
+                      : `<tr><td colspan="11" class="py-10 text-center text-xs text-[#454D5C]">No collection records found.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 15. DAILY CLOSING & RECONCILIATION (ADMIN)
+    // =========================================================================
+    function renderDailyClosingView(merged) {
+      const dayEntries = merged.filter(
+        (c) =>
+          c.counterId === state.closingCounterId &&
+          c.createdAt &&
+          c.createdAt.startsWith(state.closingDate)
+      );
+      const expectedCash = dayEntries
+        .filter((c) => c.paymentMethod === 'Cash' && c.paymentStatus === 'Confirmed')
+        .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+      const gpayUpiTotal = dayEntries
+        .filter((c) => isUpiMethod(c.paymentMethod) && c.paymentStatus === 'Confirmed')
+        .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+      const approvedExpenses = state.expensesData
+        .filter(
+          (e) =>
+            e.counterId === state.closingCounterId &&
+            e.expenseDate === state.closingDate &&
+            e.status === 'Approved'
+        )
+        .reduce((s, e) => s + Number(e.amount || 0), 0);
+
+      const totalConfirmed = expectedCash + gpayUpiTotal;
+      const countedNum =
+        state.closingActualCash === '' ? expectedCash : Number(state.closingActualCash);
+      const cashDiff = countedNum - expectedCash;
+
+      return `
+        <div class="space-y-6">
+          <form onsubmit="handleSubmitClosing(event)" class="bg-white rounded-2xl p-6 border border-[#E2EEF6] space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="text-base font-bold text-[#17213A]">Counter Daily Closing Sheet</h3>
+                <p class="text-xs text-[#454D5C]">Compare expected cash against physical drawer cash count.</p>
+              </div>
+              <div class="flex gap-2.5">
+                <select onchange="updateClosingFilter('closingCounterId', this.value)" class="px-3.5 py-2 rounded-xl border border-[#DCEAF5] text-xs font-semibold bg-white">
+                  ${state.counters
+                    .map(
+                      (c) =>
+                        `<option value="${c.id}" ${
+                          state.closingCounterId === c.id ? 'selected' : ''
+                        }>${escapeHtml(c.name)}</option>`
+                    )
+                    .join('')}
+                </select>
+                <input
+                  type="date"
+                  value="${state.closingDate}"
+                  onchange="updateClosingFilter('closingDate', this.value)"
+                  class="px-3.5 py-2 rounded-xl border border-[#DCEAF5] text-xs font-semibold"
+                />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="p-3.5 rounded-xl bg-[#F7FBFE] border border-[#E2EEF6]">
+                <span class="text-[11px] text-[#454D5C]">Expected Cash</span>
+                <div class="text-lg font-extrabold text-[#17213A] mt-1">${formatCurrency(
+                  expectedCash
+                )}</div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#EEF8FE] border border-[#4DBEF8]">
+                <label class="block text-[11px] font-bold text-[#17213A]">Actual Cash Counted (₹)</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  required
+                  value="${escapeHtml(state.closingActualCash)}"
+                  oninput="state.closingActualCash = this.value"
+                  placeholder="${expectedCash}"
+                  class="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#D4ECFC] text-sm font-bold text-[#17213A]"
+                />
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#F7FBFE] border border-[#E2EEF6]">
+                <span class="text-[11px] text-[#454D5C]">Cash Difference</span>
+                <div class="text-lg font-extrabold mt-1 ${
+                  cashDiff === 0 ? 'text-[#65B9C1]' : 'text-amber-600'
+                }">
+                  ${cashDiff >= 0 ? '+' : ''}${formatCurrency(cashDiff)}
+                </div>
+              </div>
+              <div class="p-3.5 rounded-xl bg-[#F7FBFE] border border-[#E2EEF6]">
+                <span class="text-[11px] text-[#454D5C]">Total Confirmed Collection</span>
+                <div class="text-lg font-extrabold text-[#17213A] mt-1">${formatCurrency(
+                  totalConfirmed
+                )}</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 text-xs bg-[#F9FCFF] p-3.5 rounded-xl border border-[#E2EEF6]">
+              <div>GPay / UPI Collections: <strong>${formatCurrency(gpayUpiTotal)}</strong></div>
+              <div>Approved Expenditure: <strong>${formatCurrency(approvedExpenses)}</strong></div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-3">
+              <input
+                type="text"
+                value="${escapeHtml(state.closingNotes)}"
+                oninput="state.closingNotes = this.value"
+                placeholder="Closing notes or denomination summary..."
+                class="flex-1 px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs"
+              />
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#4DBEF8] text-white text-xs font-semibold shrink-0 cursor-pointer">
+                Submit Closing Report
+              </button>
+            </div>
+          </form>
+
+          <div class="bg-white rounded-2xl border border-[#E2EEF6] overflow-hidden">
+            <div class="p-4 border-b border-[#E2EEF6]">
+              <h3 class="text-sm font-bold text-[#17213A]">Daily Closing History</h3>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-[#EEF8FE] text-xs font-bold text-[#17213A]">
+                    <th class="py-3 px-4">Date</th>
+                    <th class="py-3 px-4">Counter</th>
+                    <th class="py-3 px-4 text-right">Expected Cash</th>
+                    <th class="py-3 px-4 text-right">Actual Cash</th>
+                    <th class="py-3 px-4 text-right">Diff</th>
+                    <th class="py-3 px-4 text-right">Confirmed Total</th>
+                    <th class="py-3 px-4">Status</th>
+                    <th class="py-3 px-4 text-right">Approval</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                  ${
+                    state.closingsData.length > 0
+                      ? state.closingsData
+                          .map(
+                            (cl) => `
+                          <tr>
+                            <td class="py-3 px-4">${escapeHtml(cl.closingDate)}</td>
+                            <td class="py-3 px-4 font-bold">${escapeHtml(cl.counterName)}</td>
+                            <td class="py-3 px-4 text-right">${formatCurrency(cl.expectedCash)}</td>
+                            <td class="py-3 px-4 text-right font-semibold">${formatCurrency(
+                              cl.actualCashCounted
+                            )}</td>
+                            <td class="py-3 px-4 text-right">${formatCurrency(
+                              cl.cashDifference
+                            )}</td>
+                            <td class="py-3 px-4 text-right font-extrabold">${formatCurrency(
+                              cl.totalConfirmedCollection
+                            )}</td>
+                            <td class="py-3 px-4">${renderStatusBadge(cl.status)}</td>
+                            <td class="py-3 px-4 text-right">
+                              ${
+                                cl.status === 'Submitted'
+                                  ? `<button onclick="approveClosing('${cl.id}')" class="px-3 py-1 rounded-lg bg-[#65B9C1] text-white font-semibold cursor-pointer">Approve</button>`
+                                  : `<span class="text-[11px] text-[#454D5C]">Approved by ${escapeHtml(
+                                      cl.approvedBy || 'Admin'
+                                    )}</span>`
+                              }
+                            </td>
+                          </tr>`
+                          )
+                          .join('')
+                      : `<tr><td colspan="8" class="py-8 text-center text-xs text-[#454D5C]">No daily closing reports submitted yet.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 16. REPORTS & EXPORTS (EXCEL / CSV & PRINT / PDF)
+    // =========================================================================
+    function buildReportDataset(summary, merged) {
+      const filteredCols = state.reportDateFilter
+        ? merged.filter((c) => c.createdAt && c.createdAt.startsWith(state.reportDateFilter))
+        : merged;
+      const filteredExps = state.reportDateFilter
+        ? state.expensesData.filter((e) => e.expenseDate === state.reportDateFilter)
+        : state.expensesData;
+
+      switch (state.selectedReport) {
+        case 'counter-wise':
+          return {
+            title: 'Counter-Wise Collection & Profit',
+            headers: ['Counter', 'Cash (₹)', 'GPay / UPI (₹)', 'Total Confirmed (₹)', 'Expenditure (₹)', 'Net Profit (₹)'],
+            rows: state.counters.map((cnt) => {
+              const items = filteredCols.filter((c) => c.counterId === cnt.id);
+              const cash = items
+                .filter((c) => c.paymentMethod === 'Cash')
+                .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+              const upi = items
+                .filter((c) => isUpiMethod(c.paymentMethod))
+                .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+              const exp = filteredExps
+                .filter((e) => e.counterId === cnt.id && e.status === 'Approved')
+                .reduce((s, e) => s + Number(e.amount || 0), 0);
+              return [cnt.name, cash, upi, cash + upi, exp, cash + upi - exp];
+            })
+          };
+
+        case 'product-wise':
+          return {
+            title: 'Product-Wise Collection',
+            headers: ['Product', 'Category', 'Units Sold', 'Total Revenue (₹)'],
+            rows: state.products.map((p) => {
+              const items = filteredCols.filter((c) => c.productId === p.id);
+              const qty = items.reduce((s, c) => s + Number(c.quantity || 0), 0);
+              const rev = items.reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+              return [p.name, p.category, qty, rev];
+            })
+          };
+
+        case 'cash':
+          return {
+            title: 'Cash Collection Report',
+            headers: ['Entry ID', 'Date & Time', 'Counter', 'User', 'Product', 'Qty', 'Amount (₹)'],
+            rows: filteredCols
+              .filter((c) => c.paymentMethod === 'Cash')
+              .map((c) => [
+                c.entryId,
+                formatDateTime(c.createdAt),
+                c.counterName,
+                c.operatorName,
+                c.productName,
+                c.quantity,
+                c.totalAmount
+              ])
+          };
+
+        case 'upi':
+          return {
+            title: 'GPay / UPI Collection Report',
+            headers: ['Entry ID', 'UPI Ref', 'Date & Time', 'Counter', 'Product', 'Qty', 'Amount (₹)'],
+            rows: filteredCols
+              .filter((c) => isUpiMethod(c.paymentMethod))
+              .map((c) => [
+                c.entryId,
+                c.upiReference || '—',
+                formatDateTime(c.createdAt),
+                c.counterName,
+                c.productName,
+                c.quantity,
+                c.totalAmount
+              ])
+          };
+
+        case 'operator-wise':
+          return {
+            title: 'User-Wise Collection Report',
+            headers: ['User', 'Mail ID', 'Entries', 'Total Collected (₹)'],
+            rows: state.staffList
+              .filter((u) => u.role === 'operator')
+              .map((op) => {
+                const items = filteredCols.filter((c) => c.operatorId === op.id);
+                const total = items.reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+                return [op.name, op.email, items.length, total];
+              })
+          };
+
+        case 'expenses':
+          return {
+            title: 'Overall Expenditure Summary',
+            headers: ['Date', 'Category', 'Description', 'Counter', 'Status', 'Amount (₹)'],
+            rows: filteredExps.map((e) => [
+              e.expenseDate,
+              e.category,
+              e.description,
+              e.counterName,
+              e.status,
+              e.amount
+            ])
+          };
+
+        case 'closing':
+          return {
+            title: 'Daily Closing Summary',
+            headers: ['Date', 'Counter', 'Expected Cash (₹)', 'Actual Cash (₹)', 'Diff (₹)', 'Confirmed Total (₹)', 'Status'],
+            rows: state.closingsData.map((cl) => [
+              cl.closingDate,
+              cl.counterName,
+              cl.expectedCash,
+              cl.actualCashCounted,
+              cl.cashDifference,
+              cl.totalConfirmedCollection,
+              cl.status
+            ])
+          };
+
+        case 'net-profit':
+          return {
+            title: 'Net Profit & Surplus Statement',
+            headers: ['Metric', 'Amount (₹)'],
+            rows: [
+              ['Total Cash Collected', summary.confirmedCash],
+              ['Total GPay / UPI Collected', summary.gpayUpiTotal],
+              ['Total Confirmed Collections', summary.totalConfirmed],
+              ['Overall Approved Expenditure', summary.approvedExpenses],
+              ['Net Profit', summary.netProfit]
+            ]
+          };
+
+        default:
+          return {
+            title: 'Daily Collection Report',
+            headers: ['Entry ID', 'Date & Time', 'Counter', 'Product', 'Method', 'Amount (₹)'],
+            rows: filteredCols.map((c) => [
+              c.entryId,
+              formatDateTime(c.createdAt),
+              c.counterName,
+              `${c.productName} x${c.quantity}`,
+              c.paymentMethod,
+              c.totalAmount
+            ])
+          };
+      }
+    }
+
+    function renderReportsView(summary, merged) {
+      const reportOptions = [
+        { id: 'daily', label: 'Daily Collection Report' },
+        { id: 'counter-wise', label: 'Counter-Wise Collection & Profit' },
+        { id: 'product-wise', label: 'Product-Wise Collection' },
+        { id: 'cash', label: 'Cash Collection Report' },
+        { id: 'upi', label: 'GPay / UPI Collection Report' },
+        { id: 'operator-wise', label: 'User-Wise Collection' },
+        { id: 'expenses', label: 'Overall Expenditure Summary' },
+        { id: 'closing', label: 'Daily Closing Summary' },
+        { id: 'net-profit', label: 'Net Profit & Surplus Statement' }
+      ];
+
+      const ds = buildReportDataset(summary, merged);
+
+      return `
+        <div class="space-y-5">
+          <div class="bg-white rounded-2xl p-5 border border-[#E2EEF6] flex flex-wrap items-end justify-between gap-4">
+            <div class="flex flex-wrap gap-3 flex-1">
+              <div class="min-w-[240px]">
+                <label class="block text-xs font-semibold text-[#17213A] mb-1">Select Report Type</label>
+                <select onchange="updateReportFilter('selectedReport', this.value)" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs font-semibold bg-white">
+                  ${reportOptions
+                    .map(
+                      (opt) =>
+                        `<option value="${opt.id}" ${
+                          state.selectedReport === opt.id ? 'selected' : ''
+                        }>${opt.label}</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-[#17213A] mb-1">Filter by Date (Optional)</label>
+                <input
+                  type="date"
+                  value="${state.reportDateFilter}"
+                  onchange="updateReportFilter('reportDateFilter', this.value)"
+                  class="px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs"
+                />
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2.5">
+              <button
+                type="button"
+                onclick="downloadCsvReport()"
+                class="px-4 py-2.5 rounded-xl bg-[#65B9C1] hover:bg-[#53A8B0] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                <span>Export Excel (.CSV)</span>
+              </button>
+              <button
+                type="button"
+                onclick="downloadPdfReport()"
+                class="px-4 py-2.5 rounded-xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <i data-lucide="file-text" class="w-4 h-4"></i>
+                <span>Export / Print PDF</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-[#E2EEF6] overflow-hidden shadow-xs">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="bg-[#EEF8FE] text-xs font-bold text-[#17213A]">
+                    ${ds.headers.map((h) => `<th class="py-3 px-4">${escapeHtml(h)}</th>`).join('')}
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                  ${
+                    ds.rows.length > 0
+                      ? ds.rows
+                          .map(
+                            (row) => `
+                          <tr class="hover:bg-[#F9FCFF]">
+                            ${row
+                              .map(
+                                (cell, cIdx) => `
+                              <td class="py-3 px-4 text-[#17213A]">
+                                ${
+                                  typeof cell === 'number' && ds.headers[cIdx]?.includes('(₹)')
+                                    ? formatCurrency(cell)
+                                    : escapeHtml(cell)
+                                }
+                              </td>`
+                              )
+                              .join('')}
+                          </tr>`
+                          )
+                          .join('')
+                      : `<tr><td colspan="${ds.headers.length}" class="py-10 text-center text-xs text-[#454D5C]">No records available for this report.</td></tr>`
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 17. AUDIT LOGS VIEW (ADMIN)
+    // =========================================================================
+    function renderAuditLogsView() {
+      return `
+        <div class="bg-white rounded-2xl border border-[#E2EEF6] overflow-hidden shadow-xs">
+          <div class="p-5 border-b border-[#E2EEF6] flex items-center justify-between">
+            <div>
+              <h3 class="text-base font-bold text-[#17213A]">Security &amp; Financial Audit Trail</h3>
+              <p class="text-xs text-[#454D5C]">Chronological log of user approvals, price changes, expenditure approvals, and daily closings.</p>
+            </div>
+            <span class="px-3 py-1 rounded-full bg-[#EEF8FE] text-xs font-semibold text-[#17213A]">
+              ${state.auditLogs.length} Events
+            </span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-[#EEF8FE] text-xs font-bold text-[#17213A]">
+                  <th class="py-3 px-4">Date &amp; Time</th>
+                  <th class="py-3 px-4">Actor</th>
+                  <th class="py-3 px-4">Action</th>
+                  <th class="py-3 px-4">Affected Record</th>
+                  <th class="py-3 px-4">Details</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#E2EEF6] text-xs">
+                ${
+                  state.auditLogs.length > 0
+                    ? state.auditLogs
+                        .map(
+                          (log) => `
+                        <tr class="hover:bg-[#F9FCFF]">
+                          <td class="py-3 px-4 text-[#454D5C] whitespace-nowrap">${formatDateTime(
+                            log.timestamp
+                          )}</td>
+                          <td class="py-3 px-4">
+                            <div class="font-bold text-[#17213A]">${escapeHtml(log.userName)}</div>
+                            <div class="text-[10px] uppercase text-[#454D5C]">${escapeHtml(
+                              log.userRole
+                            )}</div>
+                          </td>
+                          <td class="py-3 px-4 font-semibold text-[#4DBEF8]">${escapeHtml(
+                            log.action
+                          )}</td>
+                          <td class="py-3 px-4 font-medium text-[#17213A]">${escapeHtml(
+                            log.affectedRecord
+                          )}</td>
+                          <td class="py-3 px-4 text-[#454D5C]">${escapeHtml(
+                            log.reason || '—'
+                          )}</td>
+                        </tr>`
+                        )
+                        .join('')
+                    : `<tr><td colspan="5" class="py-10 text-center text-xs text-[#454D5C]">No audit events logged yet.</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 18. PAYMENT ACCOUNT SETTINGS & FACTORY RESET (ADMIN)
+    // =========================================================================
+    function renderSettingsView() {
+      return `
+        <div class="max-w-xl space-y-6">
+          <div class="bg-white rounded-2xl p-6 border border-[#E2EEF6] space-y-5">
+            <div>
+              <h3 class="text-base font-bold text-[#17213A]">Official UPI &amp; Payment Settings</h3>
+              <p class="text-xs text-[#454D5C]">Configure the destination UPI ID (VPA) embedded in all operator QR codes.</p>
+            </div>
+
+            <form onsubmit="handleSavePaymentSettings(event)" class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-[#17213A] mb-1">Official UPI ID (VPA)</label>
+                <input id="set-vpa" type="text" required value="${escapeHtml(
+                  state.paymentSettings.upiVpa
+                )}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-[#17213A] mb-1">Payee / Stall Name</label>
+                <input id="set-payee" type="text" required value="${escapeHtml(
+                  state.paymentSettings.payeeName
+                )}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-[#17213A] mb-1">Transaction ID Prefix</label>
+                <input id="set-prefix" type="text" required maxlength="8" value="${escapeHtml(
+                  state.paymentSettings.txnPrefix
+                )}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-sm uppercase" />
+              </div>
+              <button type="submit" class="px-5 py-2.5 rounded-xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white text-xs font-semibold cursor-pointer">
+                Save Payment Settings
+              </button>
+            </form>
+          </div>
+
+          <div class="bg-white rounded-2xl p-6 border border-[#E2EEF6] space-y-3">
+            <h4 class="text-sm font-bold text-[#17213A]">Local Storage &amp; Factory Reset</h4>
+            <p class="text-xs text-[#454D5C]">
+              Reset all collections, expenditures, daily closings, and user approvals back to clean ₹0 defaults.
+            </p>
+            <button
+              type="button"
+              onclick="openResetAllDataModal()"
+              class="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+            >
+              Reset All Data to Clean Defaults
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 19. GLOBAL EVENT HANDLERS & CONTROLLERS
+    // =========================================================================
+    function selectLoginPortal(portal) {
+      state.loginPortal = portal;
+      state.loginIdentifier = '';
+      state.loginPassword = '';
+      state.loginError = '';
+      state.pendingApprovalUser = null;
+      renderApp();
+    }
+
+    function togglePasswordVisibility() {
+      state.loginShowPassword = !state.loginShowPassword;
+      renderApp();
+    }
+
+    function openForgotPasswordModal() {
+      openModal(`
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 border border-[#E2EEF6] shadow-xl space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-bold text-[#17213A]">User Login &amp; Approval Help</h3>
+            <button onclick="closeModal()" class="p-1.5 rounded-lg text-[#454D5C] hover:bg-[#EEF8FE]">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <p class="text-xs text-[#454D5C] leading-relaxed">
+            1. Enter your own <strong>Mail ID</strong> and set a password (min 4 characters).<br/>
+            2. Your request is sent to the <strong>Admin Panel</strong> for verification.<br/>
+            3. Once the Admin reviews and approves your Mail ID, you can sign in immediately.
+          </p>
+          <div class="flex justify-end">
+            <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-[#4DBEF8] text-white text-xs font-semibold">
+              Close
+            </button>
+          </div>
+        </div>
+      `);
+    }
+
+    function checkUserApprovalStatus(email) {
+      const latestStaff = loadAuthorizedStaff();
+      state.staffList = latestStaff;
+      const target = latestStaff.find(
+        (u) => u.role === 'operator' && u.email.toLowerCase() === email.toLowerCase()
+      );
+      if (!target) {
+        state.pendingApprovalUser = null;
+        state.loginError = 'User request not found. Please submit your Mail ID again.';
+        renderApp();
+        return;
+      }
+      if (target.approvalStatus === 'Approved' && target.isActive) {
+        state.pendingApprovalUser = null;
+        state.currentUser = target;
+        state.activeTab = 'collect';
+        if (state.loginRemember) {
+          writeStore(STORAGE_KEYS.SESSION, target);
+        }
+        showToast(`Approved! Signed in as ${target.email}`);
+        renderApp();
+      } else if (target.approvalStatus === 'Rejected') {
+        state.pendingApprovalUser = null;
+        state.loginError = 'Your login request was rejected by the Admin.';
+        renderApp();
+      } else {
+        showToast('Still awaiting Admin approval. Please check again shortly.', 'error');
+      }
+    }
+
+    function handleLoginSubmit(e) {
+      e.preventDefault();
+      state.loginError = '';
+      const identifier = state.loginIdentifier.trim().toLowerCase();
+      const password = state.loginPassword;
+
+      if (state.loginPortal === 'admin') {
+        const matchedAdmin = state.staffList.find(
+          (u) =>
+            u.role === 'admin' &&
+            u.isActive &&
+            ((u.username && u.username.toLowerCase() === identifier) ||
+              (u.email && u.email.toLowerCase() === identifier)) &&
+            u.password === password
+        );
+
+        if (!matchedAdmin) {
+          state.loginError = 'Invalid Admin username or password.';
+          renderApp();
+          return;
+        }
+        state.currentUser = matchedAdmin;
+        state.activeTab = 'dashboard';
+        if (state.loginRemember) {
+          writeStore(STORAGE_KEYS.SESSION, state.currentUser);
+        } else {
+          localStorage.removeItem(STORAGE_KEYS.SESSION);
+        }
+        showToast(`Signed in as ${state.currentUser.name}`);
+        renderApp();
+        return;
+      }
+
+      // User Mail ID + Self-Set Password -> Admin Review & Approval workflow
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(identifier)) {
+        state.loginError = 'Please enter a valid Mail ID.';
+        renderApp();
+        return;
+      }
+      if (!password || password.length < 4) {
+        state.loginError = 'Please set or enter a password (at least 4 characters).';
+        renderApp();
+        return;
+      }
+
+      let matchedUser = state.staffList.find(
+        (u) =>
+          u.role === 'operator' &&
+          u.email &&
+          u.email.toLowerCase() === identifier
+      );
+
+      if (!matchedUser) {
+        const rawPrefix = identifier.split('@')[0] || 'User';
+        const formattedName = rawPrefix
+          .replace(/[._-]+/g, ' ')
+          .replace(/\b\w/g, (ch) => ch.toUpperCase());
+        const defaultCounter =
+          state.counters.find((c) => c.isActive)?.id ||
+          state.counters[0]?.id ||
+          'counter-01';
+
+        matchedUser = {
+          id: `user-${Date.now().toString().slice(-6)}`,
+          username: rawPrefix,
+          name: formattedName,
+          email: identifier,
+          password,
+          role: 'operator',
+          assignedCounterId: defaultCounter,
+          approvalStatus: 'Pending',
+          isActive: false,
+          requestedAt: new Date().toISOString()
+        };
+        state.staffList.push(matchedUser);
+        persistAll();
+        recordAuditLog({
+          action: 'User Login Submitted for Approval',
+          affectedRecord: `${matchedUser.name} (${matchedUser.email})`,
+          reason: 'User signed in with Mail ID and set password; awaiting Admin approval'
+        });
+        state.pendingApprovalUser = matchedUser;
+        showToast('Login request submitted for Admin approval');
+        renderApp();
+        return;
+      }
+
+      if (matchedUser.approvalStatus === 'Pending') {
+        if (!matchedUser.password) {
+          matchedUser.password = password;
+          state.staffList = state.staffList.map((u) =>
+            u.id === matchedUser.id ? matchedUser : u
+          );
+          persistAll();
+        }
+        state.pendingApprovalUser = matchedUser;
+        renderApp();
+        return;
+      }
+
+      if (matchedUser.approvalStatus === 'Rejected') {
+        state.loginError = 'Your user login request was declined by the Admin.';
+        renderApp();
+        return;
+      }
+
+      if (!matchedUser.isActive) {
+        state.loginError = 'This user account has been deactivated by the Admin.';
+        renderApp();
+        return;
+      }
+
+      if (!matchedUser.password) {
+        matchedUser.password = password;
+        state.staffList = state.staffList.map((u) =>
+          u.id === matchedUser.id ? matchedUser : u
+        );
+        persistAll();
+        recordAuditLog({
+          action: 'User Password Set',
+          affectedRecord: `${matchedUser.name} (${matchedUser.email})`,
+          reason: 'User set a new password via Mail ID login'
+        });
+        showToast(`New password set & signed in as ${matchedUser.email}`);
+      } else if (matchedUser.password !== password) {
+        state.loginError = 'Incorrect password for this Mail ID.';
+        renderApp();
+        return;
+      } else {
+        showToast(`Signed in as ${matchedUser.email}`);
+      }
+
+      state.currentUser = matchedUser;
+      state.activeTab = 'collect';
+      if (state.loginRemember) {
+        writeStore(STORAGE_KEYS.SESSION, state.currentUser);
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.SESSION);
+      }
+      renderApp();
+    }
+
+    function handleLogout() {
+      state.currentUser = null;
+      state.mobileMenuOpen = false;
+      state.loginPortal = 'choose';
+      state.loginIdentifier = '';
+      state.loginPassword = '';
+      state.loginError = '';
+      state.pendingApprovalUser = null;
+      localStorage.removeItem(STORAGE_KEYS.SESSION);
+      renderApp();
+    }
+
+    function setActiveTab(tabId, closeMobile = false) {
+      state.activeTab = tabId;
+      if (closeMobile) state.mobileMenuOpen = false;
+      renderApp();
+    }
+
+    function toggleMobileMenu() {
+      state.mobileMenuOpen = !state.mobileMenuOpen;
+      renderApp();
+    }
+
+    function toggleSimulatedOffline() {
+      state.simulatedOffline = !state.simulatedOffline;
+      if (isAppOnline() && state.offlineQueue.length > 0) {
+        syncOfflineEntries();
+      } else {
+        renderApp();
+      }
+    }
+
+    // Operator POS Handlers
+    function updatePosSearch(val) {
+      state.posSearch = val;
+      renderApp();
+    }
+
+    function setPosCategory(cat) {
+      state.posCategory = cat;
+      renderApp();
+    }
+
+    function openProductDrawer(prodId) {
+      state.selectedProductId = prodId;
+      state.posQuantity = 1;
+      renderApp();
+    }
+
+    function closeProductDrawer() {
+      state.selectedProductId = null;
+      state.posQuantity = 1;
+      renderApp();
+    }
+
+    function adjustPosQty(delta) {
+      state.posQuantity = Math.max(1, state.posQuantity + delta);
+      renderApp();
+    }
+
+    function recordCollection(method) {
+      const prod = state.products.find((p) => p.id === state.selectedProductId);
+      if (!prod || !state.currentUser) return;
+
+      const assignedCounter =
+        state.counters.find((c) => c.id === state.currentUser.assignedCounterId) ||
+        state.counters[0];
+      const prefix = state.paymentSettings?.txnPrefix || 'SSYNC';
+      const rand = Math.random().toString(36).substring(2, 7).toUpperCase();
+      const entryId = `${prefix}-${Date.now().toString().slice(-6)}-${rand}`;
+      const unitPrice = Number(prod.price);
+      const quantity = state.posQuantity;
+      const totalAmount = unitPrice * quantity;
+      const nowIso = new Date().toISOString();
+      const isGpay = method === 'GPay / UPI';
+      const upiRef = isGpay
+        ? `UPI${Date.now().toString().slice(-8)}${Math.floor(10 + Math.random() * 89)}`
+        : null;
+      const online = isAppOnline();
+
+      const record = {
+        entryId,
+        counterId: assignedCounter?.id || 'counter-01',
+        counterName: assignedCounter?.name || 'Counter 01',
+        operatorId: state.currentUser.id,
+        operatorName: state.currentUser.name,
+        productId: prod.id,
+        productName: prod.name,
+        category: prod.category,
+        quantity,
+        unitPrice,
+        totalAmount,
+        paymentMethod: method,
+        paymentStatus: 'Confirmed',
+        upiReference: upiRef,
+        createdAt: nowIso,
+        syncStatus: online ? 'Synced' : 'Waiting to Sync'
+      };
+
+      if (online) {
+        state.collectionsData = [{ ...record, syncedAt: nowIso }, ...state.collectionsData];
+      } else {
+        state.offlineQueue = [record, ...state.offlineQueue];
+      }
+      persistAll();
+
+      state.selectedProductId = null;
+      state.posQuantity = 1;
+      renderApp();
+
+      if (!isGpay) {
+        showToast(
+          online
+            ? `Cash ${formatCurrency(totalAmount)} recorded (${prod.name} × ${quantity})`
+            : `Saved offline: Cash ${formatCurrency(totalAmount)} (Waiting to Sync)`
+        );
+      } else {
+        const upiUri = `upi://pay?pa=${encodeURIComponent(
+          state.paymentSettings.upiVpa
+        )}&pn=${encodeURIComponent(state.paymentSettings.payeeName)}&am=${totalAmount.toFixed(
+          2
+        )}&cu=INR&tr=${encodeURIComponent(upiRef)}`;
+
+        openModal(`
+          <div class="bg-white w-full max-w-sm rounded-2xl p-6 border border-[#E2EEF6] shadow-2xl text-center space-y-4">
+            <div class="flex items-center justify-between">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#E8F7F8] text-[#1F6B73]">
+                <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+                Recorded as GPay / UPI
+              </span>
+              <button onclick="closeModal()" class="p-1.5 rounded-lg text-[#454D5C] hover:bg-[#EEF8FE]">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+
+            <div>
+              <p class="text-xs text-[#454D5C]">${escapeHtml(state.paymentSettings.payeeName)}</p>
+              <div class="text-3xl font-extrabold text-[#17213A] mt-0.5">${formatCurrency(
+                totalAmount
+              )}</div>
+              <p class="text-xs font-medium text-[#454D5C] mt-1">${escapeHtml(
+                prod.name
+              )} × ${quantity}</p>
+            </div>
+
+            ${buildUpiQrSvg(upiUri, 188)}
+
+            <div class="bg-[#EEF8FE] rounded-xl p-3 border border-[#D4ECFC] text-left space-y-1 text-xs">
+              <div class="flex justify-between">
+                <span class="text-[#454D5C]">UPI ID:</span>
+                <span class="font-semibold text-[#17213A]">${escapeHtml(
+                  state.paymentSettings.upiVpa
+                )}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-[#454D5C]">Txn Ref:</span>
+                <span class="font-mono font-bold text-[#17213A]">${escapeHtml(upiRef)}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-[#454D5C]">Entry ID:</span>
+                <span class="font-mono text-[#454D5C]">${escapeHtml(entryId)}</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onclick="closeModal(); showToast('GPay / UPI ${formatCurrency(
+                totalAmount
+              )} added');"
+              class="w-full py-3 rounded-xl bg-[#4DBEF8] hover:bg-[#38B2F2] text-white font-semibold text-sm cursor-pointer"
+            >
+              Done &amp; Next Customer
+            </button>
+          </div>
+        `);
+      }
+    }
+
+    // Admin Expenditure Handlers
+    function handleAddExpense(e) {
+      e.preventDefault();
+      const category = document.getElementById('exp-category').value;
+      const amount = Number(document.getElementById('exp-amount').value);
+      const expenseDate = document.getElementById('exp-date').value;
+      const counterId = document.getElementById('exp-counter').value;
+      const receiptNote = document.getElementById('exp-receipt').value.trim() || 'No attachment';
+      const description = document.getElementById('exp-desc').value.trim();
+      if (!description || !amount) return;
+
+      const cnt = state.counters.find((c) => c.id === counterId);
+      const id = `exp-${Date.now().toString().slice(-6)}`;
+      const newExp = {
+        id,
+        category,
+        description,
+        amount,
+        expenseDate,
+        counterId,
+        counterName: cnt?.name || 'General',
+        receiptNote,
+        status: 'Approved',
+        submittedBy: state.currentUser.name,
+        reviewedBy: state.currentUser.name,
+        createdAt: new Date().toISOString()
+      };
+      state.expensesData = [newExp, ...state.expensesData];
+      persistAll();
+      recordAuditLog({
+        action: 'Expenditure Recorded',
+        affectedRecord: `${category} (${formatCurrency(amount)})`,
+        reason: description
+      });
+      showToast(`Added expenditure ${formatCurrency(amount)}`);
+      renderApp();
+    }
+
+    function reviewExpense(expId, decision) {
+      const target = state.expensesData.find((e) => e.id === expId);
+      if (!target) return;
+      state.expensesData = state.expensesData.map((e) =>
+        e.id === expId
+          ? {
+              ...e,
+              status: decision,
+              reviewedBy: state.currentUser.name,
+              reviewedAt: new Date().toISOString()
+            }
+          : e
+      );
+      persistAll();
+      recordAuditLog({
+        action: `Expenditure ${decision}`,
+        affectedRecord: `${target.category} - ${target.description}`,
+        reason: `Reviewed by ${state.currentUser.name}`
+      });
+      showToast(`Expenditure marked as ${decision}`);
+      renderApp();
+    }
+
+    // Admin Counter Handlers
+    function handleAddCounter(e) {
+      e.preventDefault();
+      const name = document.getElementById('cnt-name').value.trim();
+      const location = document.getElementById('cnt-loc').value.trim() || 'Stall Area';
+      if (!name) return;
+      const id = `counter-${Date.now().toString().slice(-4)}`;
+      state.counters = [...state.counters, { id, name, location, isActive: true }];
+      persistAll();
+      recordAuditLog({
+        action: 'Counter Created',
+        affectedRecord: name,
+        reason: 'Added new collection counter'
+      });
+      showToast(`Added ${name}`);
+      renderApp();
+    }
+
+    function openEditCounterModal(counterId) {
+      const cnt = state.counters.find((c) => c.id === counterId);
+      if (!cnt) return;
+      openModal(`
+        <form onsubmit="saveCounterEdit(event, '${cnt.id}')" class="bg-white rounded-2xl max-w-md w-full p-6 border border-[#E2EEF6] space-y-4">
+          <h4 class="text-base font-bold text-[#17213A]">Edit Counter</h4>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Counter Name</label>
+            <input id="edit-cnt-name" type="text" required value="${escapeHtml(
+              cnt.name
+            )}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Stall Area / Note</label>
+            <input id="edit-cnt-loc" type="text" value="${escapeHtml(
+              cnt.location
+            )}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+          </div>
+          <div class="flex justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-[#E2EEF6] text-xs font-semibold">Cancel</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#4DBEF8] text-white text-xs font-semibold">Save</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function saveCounterEdit(e, counterId) {
+      e.preventDefault();
+      const name = document.getElementById('edit-cnt-name').value.trim();
+      const location = document.getElementById('edit-cnt-loc').value.trim();
+      state.counters = state.counters.map((c) =>
+        c.id === counterId ? { ...c, name, location } : c
+      );
+      persistAll();
+      closeModal();
+      showToast('Counter updated');
+      renderApp();
+    }
+
+    function toggleCounterActive(counterId) {
+      const target = state.counters.find((c) => c.id === counterId);
+      if (!target) return;
+      const next = !target.isActive;
+      state.counters = state.counters.map((c) =>
+        c.id === counterId ? { ...c, isActive: next } : c
+      );
+      persistAll();
+      showToast(`${target.name} ${next ? 'activated' : 'deactivated'}`);
+      renderApp();
+    }
+
+    function assignOperatorToCounter(counterId, userId) {
+      if (!userId) return;
+      state.staffList = state.staffList.map((u) =>
+        u.id === userId ? { ...u, assignedCounterId: counterId } : u
+      );
+      persistAll();
+      const u = state.staffList.find((x) => x.id === userId);
+      const cnt = state.counters.find((c) => c.id === counterId);
+      recordAuditLog({
+        action: 'User Assigned to Counter',
+        affectedRecord: `${u?.email} → ${cnt?.name}`,
+        reason: 'Counter assignment updated'
+      });
+      showToast(`Assigned ${u?.email} to ${cnt?.name}`);
+      renderApp();
+    }
+
+    function inspectCounterModal(counterId) {
+      const cnt = state.counters.find((c) => c.id === counterId);
+      const txns = getMergedCollections().filter((c) => c.counterId === counterId);
+      openModal(`
+        <div class="bg-white rounded-2xl max-w-2xl w-full p-6 border border-[#E2EEF6] space-y-4 max-h-[80vh] overflow-y-auto">
+          <div class="flex items-center justify-between">
+            <h4 class="text-base font-bold text-[#17213A]">${escapeHtml(
+              cnt?.name || 'Counter'
+            )} — Collections (${txns.length})</h4>
+            <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-[#EEF8FE]">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-[#EEF8FE] font-bold text-[#17213A]">
+                <th class="py-2 px-3">Entry ID</th>
+                <th class="py-2 px-3">Product</th>
+                <th class="py-2 px-3">Method</th>
+                <th class="py-2 px-3 text-right">Amount</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#E2EEF6]">
+              ${
+                txns.length > 0
+                  ? txns
+                      .map(
+                        (c) => `
+                      <tr>
+                        <td class="py-2 px-3 font-mono">${escapeHtml(c.entryId)}</td>
+                        <td class="py-2 px-3">${escapeHtml(c.productName)} ×${c.quantity}</td>
+                        <td class="py-2 px-3">${escapeHtml(c.paymentMethod)}</td>
+                        <td class="py-2 px-3 text-right font-bold">${formatCurrency(
+                          c.totalAmount
+                        )}</td>
+                      </tr>`
+                      )
+                      .join('')
+                  : `<tr><td colspan="4" class="py-6 text-center text-[#454D5C]">No collections recorded on this counter yet.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      `);
+    }
+
+    // Admin Product Handlers
+    function setAdminProdCategory(cat) {
+      state.adminProdCategory = cat;
+      renderApp();
+    }
+
+    function handleAddProduct(e) {
+      e.preventDefault();
+      const name = document.getElementById('prod-name').value.trim();
+      const category = document.getElementById('prod-cat').value;
+      const price = Number(document.getElementById('prod-price').value);
+      if (!name || !price) return;
+
+      const iconMap = {
+        'Ice Creams': 'ice-cream-cone',
+        Juices: 'cup-soda',
+        'Chips and Lays': 'cookie',
+        Snacks: 'utensils',
+        'Bottled Water': 'droplets',
+        'Other Drinks': 'coffee',
+        'Other Products': 'shopping-bag'
+      };
+      const id = `prod-${Date.now().toString().slice(-5)}`;
+      state.products = [
+        ...state.products,
+        { id, name, category, price, icon: iconMap[category] || 'shopping-bag', isActive: true }
+      ];
+      persistAll();
+      recordAuditLog({
+        action: 'Product Added',
+        affectedRecord: `${name} (${formatCurrency(price)})`,
+        reason: `Added under ${category}`
+      });
+      showToast(`Added ${name}`);
+      renderApp();
+    }
+
+    function openEditProductModal(prodId) {
+      const prod = state.products.find((p) => p.id === prodId);
+      if (!prod) return;
+      openModal(`
+        <form onsubmit="saveProductEdit(event, '${prod.id}')" class="bg-white rounded-2xl max-w-md w-full p-6 border border-[#E2EEF6] space-y-4">
+          <h4 class="text-base font-bold text-[#17213A]">Edit Product</h4>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Product Name</label>
+            <input id="edit-prod-name" type="text" required value="${escapeHtml(
+              prod.name
+            )}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Category</label>
+            <select id="edit-prod-cat" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs bg-white">
+              ${PRODUCT_CATEGORIES.map(
+                (c) =>
+                  `<option value="${escapeHtml(c)}" ${
+                    prod.category === c ? 'selected' : ''
+                  }>${escapeHtml(c)}</option>`
+              ).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold mb-1">Selling Price (₹)</label>
+            <input id="edit-prod-price" type="number" required min="1" step="0.5" value="${
+              prod.price
+            }" class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs" />
+          </div>
+          <div class="flex justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-[#E2EEF6] text-xs font-semibold">Cancel</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#4DBEF8] text-white text-xs font-semibold">Save</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function saveProductEdit(e, prodId) {
+      e.preventDefault();
+      const orig = state.products.find((p) => p.id === prodId);
+      const name = document.getElementById('edit-prod-name').value.trim();
+      const category = document.getElementById('edit-prod-cat').value;
+      const price = Number(document.getElementById('edit-prod-price').value);
+      state.products = state.products.map((p) =>
+        p.id === prodId ? { ...p, name, category, price } : p
+      );
+      persistAll();
+      recordAuditLog({
+        action: 'Product Price / Details Updated',
+        affectedRecord: name,
+        reason: `Updated from ${formatCurrency(orig?.price)} to ${formatCurrency(price)}`
+      });
+      closeModal();
+      showToast('Product updated');
+      renderApp();
+    }
+
+    function toggleProductActive(prodId) {
+      const target = state.products.find((p) => p.id === prodId);
+      if (!target) return;
+      const next = !target.isActive;
+      state.products = state.products.map((p) =>
+        p.id === prodId ? { ...p, isActive: next } : p
+      );
+      persistAll();
+      showToast(`${target.name} ${next ? 'activated' : 'deactivated'}`);
+      renderApp();
+    }
+
+    // Admin User Approval & Management Handlers
+    function approveUserLogin(userId) {
+      const target = state.staffList.find((u) => u.id === userId && u.role === 'operator');
+      if (!target) return;
+      state.staffList = state.staffList.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              approvalStatus: 'Approved',
+              isActive: true,
+              approvedAt: new Date().toISOString()
+            }
+          : u
+      );
+      persistAll();
+      const cnt = state.counters.find((c) => c.id === target.assignedCounterId);
+      recordAuditLog({
+        action: 'User Login Approved',
+        affectedRecord: `${target.email} (${cnt?.name || 'Counter 01'})`,
+        previousValues: { approvalStatus: target.approvalStatus || 'Pending' },
+        updatedValues: { approvalStatus: 'Approved', isActive: true },
+        reason: 'User login checked and approved by Admin'
+      });
+      showToast(`Approved user login for ${target.email}`);
+      renderApp();
+    }
+
+    function rejectUserLogin(userId) {
+      const target = state.staffList.find((u) => u.id === userId && u.role === 'operator');
+      if (!target) return;
+      state.staffList = state.staffList.map((u) =>
+        u.id === userId
+          ? {
+              ...u,
+              approvalStatus: 'Rejected',
+              isActive: false
+            }
+          : u
+      );
+      persistAll();
+      recordAuditLog({
+        action: 'User Login Rejected',
+        affectedRecord: target.email,
+        previousValues: { approvalStatus: target.approvalStatus || 'Pending' },
+        updatedValues: { approvalStatus: 'Rejected', isActive: false },
+        reason: 'User login rejected by Admin'
+      });
+      showToast(`Rejected login request for ${target.email}`, 'error');
+      renderApp();
+    }
+
+    function updateUserCounter(userId, counterId) {
+      state.staffList = state.staffList.map((u) =>
+        u.id === userId ? { ...u, assignedCounterId: counterId } : u
+      );
+      persistAll();
+      const u = state.staffList.find((x) => x.id === userId);
+      const cnt = state.counters.find((c) => c.id === counterId);
+      showToast(`Assigned ${u?.email} to ${cnt?.name}`);
+      renderApp();
+    }
+
+    function openResetUserPasswordModal(userId) {
+      const target = state.staffList.find((u) => u.id === userId);
+      if (!target) return;
+      openModal(`
+        <form onsubmit="submitResetUserPassword(event, '${target.id}')" class="bg-white rounded-2xl max-w-md w-full p-6 border border-[#E2EEF6] space-y-4">
+          <div class="flex items-center justify-between">
+            <h4 class="text-base font-bold text-[#17213A]">Reset Password for ${escapeHtml(
+              target.email
+            )}</h4>
+            <button type="button" onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-[#EEF8FE]">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <p class="text-xs text-[#454D5C]">
+            Leave blank to clear the current password so the user can set a new one on next login, or enter a new password below.
+          </p>
+          <input
+            id="new-user-pass"
+            type="text"
+            placeholder="New password (or leave blank to clear)"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-[#DCEAF5] text-xs"
+          />
+          <div class="flex justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-[#E2EEF6] text-xs font-semibold">Cancel</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-[#4DBEF8] text-white text-xs font-semibold">Update Password</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function submitResetUserPassword(e, userId) {
+      e.preventDefault();
+      const target = state.staffList.find((u) => u.id === userId);
+      if (!target) return;
+      const newPass = document.getElementById('new-user-pass').value;
+      state.staffList = state.staffList.map((u) =>
+        u.id === userId ? { ...u, password: newPass } : u
+      );
+      persistAll();
+      recordAuditLog({
+        action: 'User Password Reset',
+        affectedRecord: target.email,
+        reason: newPass
+          ? 'Admin assigned new password'
+          : 'Admin cleared password for self-setup on next login'
+      });
+      closeModal();
+      showToast(`Password updated for ${target.email}`);
+      renderApp();
+    }
+
+    function toggleUserActive(userId) {
+      const target = state.staffList.find((u) => u.id === userId && u.role === 'operator');
+      if (!target) return;
+      const next = !target.isActive;
+      state.staffList = state.staffList.map((u) =>
+        u.id === userId ? { ...u, isActive: next } : u
+      );
+      persistAll();
+      recordAuditLog({
+        action: next ? 'User Activated' : 'User Deactivated',
+        affectedRecord: target.email,
+        reason: 'Account status toggled by Admin'
+      });
+      showToast(`${target.email} ${next ? 'activated' : 'deactivated'}`);
+      renderApp();
+    }
+
+    // Collection History Filters
+    function updateHistFilter(key, val) {
+      state[key] = val;
+      renderApp();
+    }
+
+    // Daily Closing Handlers
+    function updateClosingFilter(key, val) {
+      state[key] = val;
+      renderApp();
+    }
+
+    function handleSubmitClosing(e) {
+      e.preventDefault();
+      const merged = getMergedCollections();
+      const dayEntries = merged.filter(
+        (c) =>
+          c.counterId === state.closingCounterId &&
+          c.createdAt &&
+          c.createdAt.startsWith(state.closingDate)
+      );
+      const expectedCash = dayEntries
+        .filter((c) => c.paymentMethod === 'Cash' && c.paymentStatus === 'Confirmed')
+        .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+      const gpayUpiTotal = dayEntries
+        .filter((c) => isUpiMethod(c.paymentMethod) && c.paymentStatus === 'Confirmed')
+        .reduce((s, c) => s + Number(c.totalAmount || 0), 0);
+      const approvedExpenses = state.expensesData
+        .filter(
+          (ex) =>
+            ex.counterId === state.closingCounterId &&
+            ex.expenseDate === state.closingDate &&
+            ex.status === 'Approved'
+        )
+        .reduce((s, ex) => s + Number(ex.amount || 0), 0);
+
+      const totalConfirmed = expectedCash + gpayUpiTotal;
+      const countedNum =
+        state.closingActualCash === '' ? expectedCash : Number(state.closingActualCash);
+      const cashDifference = countedNum - expectedCash;
+      const cnt = state.counters.find((c) => c.id === state.closingCounterId);
+
+      const newClosing = {
+        id: `close-${Date.now().toString().slice(-6)}`,
+        closingDate: state.closingDate,
+        counterId: state.closingCounterId,
+        counterName: cnt?.name || 'Counter',
+        expectedCash,
+        actualCashCounted: countedNum,
+        cashDifference,
+        gpayUpiTotal,
+        approvedExpenses,
+        totalConfirmedCollection: totalConfirmed,
+        status: 'Submitted',
+        submittedBy: state.currentUser.name,
+        notes: state.closingNotes.trim(),
+        createdAt: new Date().toISOString()
+      };
+      state.closingsData = [newClosing, ...state.closingsData];
+      state.closingActualCash = '';
+      state.closingNotes = '';
+      persistAll();
+      recordAuditLog({
+        action: 'Daily Closing Submitted',
+        affectedRecord: `${cnt?.name} (${newClosing.closingDate})`,
+        reason: newClosing.notes || 'Counter reconciliation submitted'
+      });
+      showToast(`Daily closing submitted for ${cnt?.name}`);
+      renderApp();
+    }
+
+    function approveClosing(closingId) {
+      const target = state.closingsData.find((c) => c.id === closingId);
+      if (!target) return;
+      state.closingsData = state.closingsData.map((cl) =>
+        cl.id === closingId
+          ? {
+              ...cl,
+              status: 'Approved',
+              approvedBy: state.currentUser.name,
+              approvedAt: new Date().toISOString()
+            }
+          : cl
+      );
+      persistAll();
+      recordAuditLog({
+        action: 'Daily Closing Approved',
+        affectedRecord: `${target.counterName} (${target.closingDate})`,
+        reason: 'Reconciliation verified by Admin'
+      });
+      showToast(`Approved daily closing for ${target.counterName}`);
+      renderApp();
+    }
+
+    // Reports & Export Handlers
+    function updateReportFilter(key, val) {
+      state[key] = val;
+      renderApp();
+    }
+
+    function downloadCsvReport() {
+      const ds = buildReportDataset(computeFinancialSummary(), getMergedCollections());
+      const lines = [
+        ['StallSync — Smart Stall Collection Management'],
+        [`Report: ${ds.title}`],
+        [`Generated: ${new Date().toLocaleString('en-IN')}`],
+        [],
+        ds.headers,
+        ...ds.rows
+      ];
+      const csv = lines
+        .map((row) =>
+          row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')
+        )
+        .join('\n');
+
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `StallSync_${state.selectedReport}_${getTodayDateStr()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported Excel / CSV report');
+    }
+
+    function downloadPdfReport() {
+      const ds = buildReportDataset(computeFinancialSummary(), getMergedCollections());
+      const win = window.open('', '_blank', 'width=900,height=700');
+      if (!win) {
+        showToast('Please allow pop-ups to print/export PDF', 'error');
+        return;
+      }
+      const headerHtml = ds.headers
+        .map(
+          (h) =>
+            `<th style="padding:8px;border:1px solid #DCEAF5;background:#EEF8FE;text-align:left;">${escapeHtml(
+              h
+            )}</th>`
+        )
+        .join('');
+      const rowsHtml = ds.rows
+        .map(
+          (r) =>
+            `<tr>${r
+              .map(
+                (c) =>
+                  `<td style="padding:8px;border:1px solid #E2EEF6;">${escapeHtml(c)}</td>`
+              )
+              .join('')}</tr>`
+        )
+        .join('');
+
+      win.document.write(`
+        <html>
+          <head><title>StallSync - ${escapeHtml(ds.title)}</title></head>
+          <body style="font-family:sans-serif;color:#17213A;padding:24px;">
+            <h2 style="margin:0;">StallSync — Smart Stall Collection Management</h2>
+            <p style="color:#454D5C;font-size:13px;margin:4px 0 16px;">${escapeHtml(
+              ds.title
+            )} • Generated ${new Date().toLocaleString('en-IN')}</p>
+            <table style="width:100%;border-collapse:collapse;font-size:12px;">
+              <thead><tr>${headerHtml}</tr></thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+            <script>window.onload = function() { window.print(); };<\/script>
+          </body>
+        </html>
+      `);
+      win.document.close();
+    }
+
+    // Payment Settings & Reset Handlers
+    function handleSavePaymentSettings(e) {
+      e.preventDefault();
+      state.paymentSettings = {
+        upiVpa: document.getElementById('set-vpa').value.trim(),
+        payeeName: document.getElementById('set-payee').value.trim(),
+        txnPrefix:
+          document.getElementById('set-prefix').value.trim().toUpperCase() || 'SSYNC'
+      };
+      persistAll();
+      recordAuditLog({
+        action: 'Payment Settings Updated',
+        affectedRecord: state.paymentSettings.upiVpa,
+        reason: 'Official UPI VPA / Payee Name configured'
+      });
+      showToast('Payment settings saved');
+      renderApp();
+    }
+
+    function openResetAllDataModal() {
+      openModal(`
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 border border-[#E2EEF6] space-y-4 shadow-xl">
+          <h4 class="text-base font-bold text-[#17213A]">Confirm Factory Reset</h4>
+          <p class="text-xs text-[#454D5C] leading-relaxed">
+            This will permanently clear all recorded collections, expenditures, daily closings, audit logs, and user login requests, resetting all figures back to ₹0 defaults.
+          </p>
+          <div class="flex justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-[#E2EEF6] text-xs font-semibold">Cancel</button>
+            <button type="button" onclick="confirmResetAllData()" class="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold">Yes, Reset Everything</button>
+          </div>
+        </div>
+      `);
+    }
+
+    function confirmResetAllData() {
+      Object.values(STORAGE_KEYS).forEach((k) => {
+        if (k !== STORAGE_KEYS.SESSION) localStorage.removeItem(k);
+      });
+      state.counters = [...INITIAL_COUNTERS];
+      state.products = [...INITIAL_PRODUCTS];
+      state.staffList = [...INITIAL_ADMINS];
+      state.paymentSettings = { ...DEFAULT_PAYMENT_SETTINGS };
+      state.collectionsData = [];
+      state.expensesData = [];
+      state.closingsData = [];
+      state.offlineQueue = [];
+      state.auditLogs = [];
+      persistAll();
+      closeModal();
+      showToast('All data reset to clean ₹0 defaults');
+      renderApp();
+    }
+
+    // =========================================================================
+    // 20. MAIN RENDER LOOP & CONNECTIVITY / MULTI-TAB LISTENERS
+    // =========================================================================
+    function renderApp() {
+      const root = document.getElementById('app');
+      if (!root) return;
+      root.innerHTML = state.currentUser ? renderDashboardShell() : renderLoginScreen();
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    window.addEventListener('online', () => {
+      state.browserOnline = true;
+      if (state.offlineQueue.length > 0) {
+        syncOfflineEntries();
+      } else {
+        renderApp();
+      }
+    });
+
+    window.addEventListener('offline', () => {
+      state.browserOnline = false;
+      renderApp();
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (!e.key || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue);
+        if (e.key === STORAGE_KEYS.COUNTERS) state.counters = parsed;
+        if (e.key === STORAGE_KEYS.PRODUCTS) state.products = parsed;
+        if (e.key === STORAGE_KEYS.STAFF) {
+          state.staffList = parsed;
+          if (state.pendingApprovalUser) {
+            const updatedPending = parsed.find(
+              (u) => u.id === state.pendingApprovalUser.id
+            );
+            if (
+              updatedPending &&
+              updatedPending.approvalStatus === 'Approved' &&
+              updatedPending.isActive
+            ) {
+              state.pendingApprovalUser = null;
+              state.currentUser = updatedPending;
+              state.activeTab = 'collect';
+              if (state.loginRemember) {
+                writeStore(STORAGE_KEYS.SESSION, updatedPending);
+              }
+              showToast(`Admin approved your login! Signed in as ${updatedPending.email}`);
+            }
+          }
+        }
+        if (e.key === STORAGE_KEYS.PAYMENT) state.paymentSettings = parsed;
+        if (e.key === STORAGE_KEYS.COLLECTIONS) state.collectionsData = parsed;
+        if (e.key === STORAGE_KEYS.EXPENSES) state.expensesData = parsed;
+        if (e.key === STORAGE_KEYS.CLOSINGS) state.closingsData = parsed;
+        if (e.key === STORAGE_KEYS.AUDITS) state.auditLogs = parsed;
+        renderApp();
+      } catch {
+        // Ignore malformed storage updates
+      }
+    });
+
+    // Initial boot
+    window.addEventListener('DOMContentLoaded', () => {
+      renderApp();
+      if (isAppOnline() && state.offlineQueue.length > 0) {
+        syncOfflineEntries();
+      }
+    });
+  </script>
+</body>
+</html>
